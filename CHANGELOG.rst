@@ -15,6 +15,45 @@ Unreleased
   ``docs/sdf-adaptive-contouring.md`` now builds the adaptive tree
   bottom-up: sample this band, then merge cells upward under a topology
   and an error test, so nothing the uniform mesher finds is lost.
+  
+- ``sdf.revolve(profile)`` sweeps a planar profile all the way round the z
+  axis, and ``sdf.repeat_polar(part, count)`` spaces copies of a part evenly
+  round it.  A hull, a nozzle or a knob is one profile; its fins, spokes,
+  bolt holes or portholes are one part and a count.  ``repeat_polar`` is the
+  polar form of ``repeat``: a query point is folded into its sector, the
+  part's angular width decides how many neighbouring copies it is tested
+  against, and the field is capped by a lower bound on the distance to the
+  rest, so the result is the union of the copies, never overestimates
+  distance, and is continuous from sector to sector.  A part that reaches
+  the axis has every copy tested.  In the DSL these are
+  ``revolve_field(profile)`` and ``repeat_polar(s, count)``.
+
+- DSL: ``text_solid`` builds its text as a field with
+  ``--representation sdf``, placed as the mesh text is.  Text could be
+  engraved into a field part but not used as one; now a letter can be
+  intersected with a curved wall to set it flush, or cut away as its own
+  body for a second colour.
+
+- ``sdf.repeat(part, period, count=None)``: a part copied on a rectilinear
+  lattice -- a row, a sheet or a block, counted or without end.  It is a
+  domain operator, so a sheet of ten thousand copies evaluates as fast as
+  one of nine and its tree is a few hundred bytes.  The copies may overlap
+  their neighbours' cells: the child's bounds decide how many neighbouring
+  copies each point is tested against, and the field is capped by the
+  distance to the bounding boxes of the ones that are not, so the result is
+  the same solid as the union of the copies and never reports a distance
+  greater than the true one.  That is the multi-cell form
+  ``docs/SDF-DESIGN.md`` asked for in place of the naive ``mod``.
+
+- DSL: ``repeat_solid(s, px, py, pz, nx, ny, nz)`` is a counted lattice of a
+  part and ``repeat_fill(pattern, region, px, py, pz)`` is the endless one
+  cut to a region, the two forms a bounded solid allows.
+  ``extrude_field(profile, height)`` extrudes a ``region2d`` -- a polygon, a
+  region with holes, a closed spline -- as a field, placed as ``extrude``
+  places its solid, so an outline drawn as a curve can be filled, blended
+  and cut like any other field.  ``examples/knit_swatch.dsl`` uses all
+  three: one knit stitch of two capsules, repeated and cut to an outline,
+  with a motif in purl stitches from a knitting chart.
 
 - The DSL can build a typed list in a loop (#80).  An empty list literal
   takes the element type of the list it is assigned to, so
