@@ -5,6 +5,17 @@ Changelog
 Unreleased
 ==========
 
+- Stage A of adaptive dual contouring (#94): ``dual_contour`` and
+  ``to_solid`` take ``sampling="octree"``, which subdivides the corner
+  lattice with the Lipschitz bound and samples only the corners within about
+  a cell of the surface (``yapcad.sdf.octree``).  The mesh is byte-identical
+  to the default ``sampling="chunks"``.  It pays where a field sample is
+  expensive (an engraved block meshes its corners 6.5 times faster on numba)
+  and costs time on primitive fields, so it is opt-in.  The design note
+  ``docs/sdf-adaptive-contouring.md`` now builds the adaptive tree
+  bottom-up: sample this band, then merge cells upward under a topology
+  and an error test, so nothing the uniform mesher finds is lost.
+  
 - ``sdf.revolve(profile)`` sweeps a planar profile all the way round the z
   axis, and ``sdf.repeat_polar(part, count)`` spaces copies of a part evenly
   round it.  A hull, a nozzle or a knob is one profile; its fins, spokes,
