@@ -1,8 +1,10 @@
 # Adaptive dual contouring: implementation design
 
-Status: stage A is implemented (`yapcad/sdf/octree.py`, opt-in through
-`sampling="octree"`); stages B to D are proposals (#94). §3 builds the tree
-bottom-up (§7, decision 6).
+Status: stage A (octree sampling, `sampling="octree"`) and the first half
+of stage B (merging and meshing mixed-size leaves, `adaptive=True`) are
+implemented in `yapcad/sdf/octree.py` and `contour.py`, opt-in. Storing the
+band sparsely (the rest of stage B) and stages C and D remain (#94). §3
+builds the tree bottom-up (§7, decision 6).
 
 `sdf-meshing-and-simplifier-performance.md` ("Fix two") makes the case for
 feature-size responsive meshing and names the literature. `SDF-DESIGN.md` §5.1
@@ -65,9 +67,11 @@ shared by leaves of different sizes is sampled once and has one value.
 
 Per leaf: its key, its corner values (eight floats, looked up rather than
 stored), its sign configuration, and one QEF accumulator per surface
-component, as the uniform mesher keeps today. The band of `cell_min` cells
-R1 leaves is stored sparsely, keyed by finest-lattice index, rather than as
-today's dense lattice.
+component, as the uniform mesher keeps today. As built (B1), leaves are
+held per finest-cell vertex: the leaf each vertex belongs to and the
+leaf's level, with the box following from the vertex's cell and the
+level. The band of `cell_min` cells R1 leaves is still a dense lattice;
+storing it sparsely, keyed by finest-lattice index, is B2.
 
 The root is **cubic**: `2^D` finest cells across, with
 `D = ceil(log2(n))` for `n` the largest per-axis cell count of the padded
@@ -78,10 +82,10 @@ today. On the plate, `D = 9`: a 512-cell root over a 494 x 145 x 32
 lattice, and R1 prunes the slack in one or two levels.
 
 The tree is **2:1 balanced**: neighbouring leaves differ by at most one
-level. Balance costs some extra leaves along the fronts where merging stops,
-typically 10 to 20%. In return, the dual traversal only ever handles a small, fixed
-set of mixed-depth cases, and the per-component tables can be reused
-unchanged on every leaf.
+level. The draft wanted this so that a dual traversal would only meet a few
+mixed-depth cases; the clustering of §4 needs no such cases, so balance is
+kept for triangle quality instead (§3), at a cost of 10 to 30% more
+triangles.
 
 `NTree` (and the 2020 `yapcad/octtree.py` it builds on) stays an element
 index. `sdf-meshing-and-simplifier-performance.md` suggested building on it;
@@ -115,7 +119,19 @@ can reuse instead of sampling twice.
 parent cell merge into it when both tests below pass. Children R1 proved
 empty carry no surface and pass trivially. A merged cell's QEF is the sum of
 its children's accumulators (`ATA`, `ATb`, mass point and tally all add
-exactly), so a merge needs no new samples and no new gradients.
+exactly), so a merge needs no new samples and no new gradients. The error
+test also needs each QEF's constant term, `Σ d²`; it is accumulated about
+the lattice origin rather than the model origin, so it does not cancel away
+for a part far from the origin.
+
+A parent must lie wholly inside the lattice. The surface sits two cells
+inside the lattice's far faces, so the adaptive lattice is extended on its
+far side to a whole number of the largest leaves (the origin does not move,
+so the finest lattice points are unchanged). Without that, a box's +x, +y
+and +z faces stopped merging at the first or second level: 6,904 triangles
+on the test block instead of 884. The largest leaf is also kept to a
+quarter of the longest axis, so a small part does not grow a lattice
+several times its size.
 
 **R3. Topology safety.** The test of Ju et al. (2002, after Gerstner and
 Pajarola), on the 27 corner signs of the eight children:
@@ -135,20 +151,36 @@ passed it, which is why checking the 27 points at each level is enough.
 Cells with several components keep the per-component vertices of the
 uniform mesher and do not merge.
 
-**R4. Geometric error.** The merged cell's QEF is solved as today. The merge
-is refused if the residual divided by the tally exceeds `tol²`, or if the
-solved vertex lies outside the merged cell after truncation. This is what
-lets flat faces merge to `cell_max` while curved ones stop at the chordal
-tolerance.
+**R4. Geometric error.** The merged cell's QEF is solved as today and the
+vertex clipped to the merged cell. The merge is refused if the QEF at the
+clipped vertex, divided by the tally, exceeds `tol²`: the root-mean-square
+distance from the vertex to the surface planes it gathers. Measuring at the
+clipped point covers both conditions of the earlier draft (a large residual,
+and a vertex that wants to leave its cell). This is what lets flat faces
+merge to `cell_max` while curved ones stop at the tolerance.
 
 **Balance.** A merge that would leave a leaf more than one level coarser
 than a neighbour is refused. Merges are decided for a whole level at once,
 from the state at the start of that level, so the result does not depend
 on order (§7, decision 3).
 
-Merging stops at `cell_max`. Where no merge is possible the mesh is the
-uniform mesh, so the adaptive mesh is never worse than the uniform one at
-`cell_min`.
+Balance is not needed for correctness here (§4 meshes from the finest
+edges, so mixed depths cannot crack), but it matters for quality: without
+it the engraved plate's worst deviation from the field nearly triples (0.31
+to 0.86 cells), and its share of triangles under 5° rises from 2.9% to
+4.1%, for 22% fewer triangles. It is on by default (`balance=True`).
+
+Merging stops at `cell_max`.
+
+**Defects split their leaves.** The merge tests are local, and a merge can
+still leave a defect the uniform mesh does not have: on the engraved plate,
+two zero-area triangles where a merged vertex landed on a sharp edge that
+its finer neighbours also lie on, so the fan between them was flat and no
+edge flip could help. After meshing, every merged leaf with a vertex on a
+defect (boundary, non-manifold or degenerate triangle, coincident vertex) is
+capped one level below where it was, and the merge runs again. Each pass
+only lowers caps, so this ends, at worst, at the uniform mesh: the adaptive
+mesh is never less clean than the uniform one at `cell_min`.
 
 *Why there is no R2.* An earlier draft split leaves top-down and guarded
 thin features with a hidden-crossing test on each leaf edge,
@@ -165,30 +197,35 @@ for (§7, decision 4).
 
 ## 4. Polygonization
 
-Dual contouring on an octree emits one quad per minimal crossing edge, with
-corners at the dual vertices of the four leaves (three where sizes differ)
-incident to that edge. Ju et al. (2002) find those edges with `cellProc`, `faceProc` and
-`edgeProc`, a recursive traversal that descends to the smallest leaf
-touching each edge, so no T-junctions and no cracks arise. With 2:1 balance
-the mixed-depth cases are few and fixed, so each can be enumerated and
-tested.
+Not by octree traversal. Ju et al. (2002) find the minimal edges of a
+collapsed octree with `cellProc`, `faceProc` and `edgeProc`; this
+implementation instead keeps the finest lattice's quads, one per crossing
+finest edge as the uniform mesher emits them, and maps each corner to the
+leaf its finest cell now belongs to (vertex clustering). Around an edge the
+four cells are consecutive, and leaves are boxes, so two corners in one
+leaf are always neighbours in the cycle:
 
-A non-recursive version suits numpy better. Enumerate minimal edges per
-level, look up their incident leaves by key, and emit in bulk. A triangle
-appears where only three distinct leaves meet an edge; that is the standard
-result and needs no special casing.
+- four distinct leaves: a quad, split along the better diagonal as today;
+- three: a triangle, with the repeated corner dropped and the cyclic order,
+  and so the winding, kept;
+- one or two: nothing; the edge is inside a leaf or on a face between two.
 
-The post-processing after emission stays as it is (better diagonal, weld,
-flip, defect check). The weld's clamping box becomes the leaf's bounds
-instead of the uniform cell.
+The result is the octree dual contour Ju et al. describe, with no
+T-junctions or cracks at any depth difference, and no mixed-depth case
+analysis to get wrong. The topology test of §3 is what keeps it manifold:
+it guarantees the finest mesh inside a merged leaf is a disk, so collapsing
+it to one vertex cannot pinch the surface. The post-processing stays as it
+is (weld, flip, defect check), with the weld's clamping box the leaf's
+bounds instead of the uniform cell.
 
 ## 5. Integration
 
-- `dual_contour(node, ..., adaptive=False, cell_min=None, cell_max=None,
-  tolerance=None)`. With `adaptive=False` nothing changes.
-- `to_solid` passes `cell_mm` as `cell_min`. A new `tolerance` (chordal
-  error, in model units) defaults to half of `cell_min`. `resolution`, if
-  given, sets `cell_max`.
+- `dual_contour(node, ..., adaptive=False, levels=5, tolerance=0.1,
+  balance=True)`, and `to_solid` with the same `adaptive`, `levels` and
+  `tolerance`. `resolution` or `cell_mm` sets the finest cell, as it does
+  today; `levels` is how many times a cell may double (the largest leaf is
+  `2 ** levels` finest cells across); `tolerance` is a fraction of the
+  finest cell. With `adaptive=False` nothing changes, byte for byte.
 - The meshing record gains `"adaptive": {"coarsest": ..., "tolerance": ...}`
   beside `resolution`, in cells rather than model units, which replaces the
   `adaptiveDepth` that `SDF-DESIGN.md` §8.2 used to reserve (§7, decision 5).
@@ -235,40 +272,72 @@ a dense lattice costs more than the samples saved. So it is opt-in
 it does not change memory: the lattice is still dense. Stage B removes the
 dense lattice, which is what makes both costs go away.
 
-**B. Merging and balanced octree polygonization.** Store the band
-sparsely, merge it upward with R3 and R4 (§3), implement the dual traversal
-and emit mixed-size quads.
-*Invariant:* with merging switched off, the output is byte-identical to
-`dual_contour` at `cell_min`, as in stage A.
+**B1. Merging and mixed-size meshing (built).** Merge upward with R3 and
+R4 (§3) and mesh by clustering (§4), still on the dense lattice.
+*Invariant:* with merging switched off (`levels=0`), the output is
+byte-identical to `dual_contour` at `cell_min`, as in stage A; with
+`adaptive=False` the uniform mesher is byte-identical to before, on numpy
+and numba. `tests/test_sdf_adaptive.py` checks both, and the fixture below.
+
+Measured at the default tolerance (0.1 cell), numba, against the uniform
+mesh at the same finest cell simplified at its default (a twentieth of a
+cell). Deviation is `|f|` at triangle centroids and edge midpoints, in
+finest cells.
+
+| part | uniform | simplified | adaptive | simplify time / adaptive time | deviation max / rms, simplified vs adaptive |
+|---|---|---|---|---|---|
+| sphere r 6, res 64 | 38,460 | 4,590 | 2,040 | 1.1 s / 0.10 s | 0.05 / 0.03 vs 0.17 / 0.05 |
+| torus 8, 2, res 64 | 18,000 | 3,894 | 3,680 | 0.7 s / 0.04 s | 0.05 / 0.03 vs 0.14 / 0.04 |
+| block with bore, res 128 | 85,460 | 362 | 884 | 3.0 s / 0.21 s | 0.11 / 0.02 vs 0.21 / 0.05 |
+| engraved plate, res 350 | 180,242 | 3,876 | 7,844 | 15.7 s / 1.4 s | 0.17 / 0.04 vs 0.31 / 0.03 |
+
+The simplify time excludes the uniform meshing it starts from. Adaptive
+meshing lands within 1.5 times the simplified count on the curved parts
+and at 2 to 2.5 times on the plate and the block, at about a tenth of the
+time; its worst deviation is about twice the simplifier's, at similar
+root-mean-square error. What holds the plate back is the strokes: two to
+four cells wide, they cannot merge past their width. A wall thinner than a
+leaf cannot merge at all (one vertex cannot stand for both faces), so the
+1.5-cell wall of the fixture meshes exactly as the uniform mesher does.
+
+**B2. Sparse band.** Store the band R1 leaves by finest-lattice key rather
+than as a dense lattice, so memory and the stage A scatter cost follow the
+surface instead of the bounding box.
 *Conformance fixture*, from the start: a box landing on and off lattice
 planes, a sphere, a torus, a gyroid slab, a thin wall at 1.5 cells, corner
 pinches, nested shells, a 0.5 mm pocket in a slab, and #94's engraved plate.
 Each must be closed and edge-manifold, with no degenerate faces or
-coincident vertices, and within a stated volume tolerance of the exact
-value, at tolerances of 2, 1 and 0.5 times `cell_min`.
+coincident vertices, at tolerances of 0.2, 0.1 and 0.05 of the finest cell,
+and within a stated volume tolerance of the exact value (or of the uniform
+mesh's, where there is no closed form). The gyroid slab is meshed at
+resolution 90: at 60 the uniform mesh itself is open.
 
 **C. The tolerance knob (R4), measured.**
 *Measured:* triangle count against chordal error, compared with uniform
 plus `simplify_finished` on the plate, the miter gear and the rover
-cradle.
+cradle. B1's table is a first look; C should also decide whether 0.1 is
+the right default, and whether to narrow the worst-case deviation, which
+comes from fans along sharp edges where leaf sizes change.
 
 **D. Default.** Adaptive stays opt-in for now (§7, decision 1). Switching
 `to_solid` to adaptive is a separate decision, made once C shows equal or
 better error at lower cost and the opt-in mesher has been used in practice.
 
-A rough expectation for the plate, not yet measured: leaves concentrate
-along the strokes and the plate's edges, so the triangle count should land
-near the simplified mesh's rather than near the uniform one's. Sampling
-stays at stage A's cost, so the time saved is the simplifier's.
+As expected, sampling stays at stage A's cost, so the time saved is the
+simplifier's.
 
 ## 7. Decisions (settled 2026-11-21 and 22)
 
 1. **Default behaviour: opt-in.** `adaptive=False` stays the default.
    Stage D is a later decision, made once the opt-in mesher has a track
    record, not automatically when stage C measures well.
-2. **Knobs: keep `resolution` as a coarse cap.** It sets `cell_max`;
-   `cell_min`, `cell_max` and `tolerance` are added alongside it and nothing
-   is deprecated.
+2. **Knobs: keep `resolution`; nothing is deprecated.** *As built*, and to
+   agree with decision 5's record, `resolution` (or `cell_mm`) still sets
+   the finest cell, and the coarse cap is `levels`, the number of times a
+   cell may double; the record stores it as `coarsest`, `resolution`
+   divided by `2 ** levels`. The draft of this decision had `resolution`
+   set `cell_max` instead, which would change what it means and how
+   `to_solid`'s refinement reads it; this is for the owner to confirm.
 3. **Determinism: required.** For a given backend, the same node and
    parameters give the same mesh, byte for byte, as uniform meshes do.
    Balancing and every other pass run in key order, never in an order that

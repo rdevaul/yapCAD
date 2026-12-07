@@ -5,6 +5,18 @@ Changelog
 Unreleased
 ==========
 
+- Adaptive dual contouring (#94, stage B1 of
+  ``docs/sdf-adaptive-contouring.md``): ``dual_contour`` and ``to_solid``
+  take ``adaptive=True``, which merges finest cells upward where the
+  surface's topology allows and the merged vertex stays within
+  ``tolerance`` (a fraction of the finest cell, 0.1 by default) of the
+  surface planes, up to ``2 ** levels`` cells across (32 by default).  The
+  finest cell, and so every feature the uniform mesh finds, is unchanged.
+  The engraved plate of the tests meshes to 7,844 triangles instead of
+  180,242, in a tenth of the time meshing and simplifying took.  The
+  meshing record gains ``adaptive: {coarsest, tolerance}``, in cells, and
+  ``simplify_finished`` leaves adaptive parts alone unless asked.  Opt-in.
+
 - Stage A of adaptive dual contouring (#94): ``dual_contour`` and
   ``to_solid`` take ``sampling="octree"``, which subdivides the corner
   lattice with the Lipschitz bound and samples only the corners within about

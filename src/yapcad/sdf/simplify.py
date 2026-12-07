@@ -520,6 +520,16 @@ def _enabled():
     return value not in ("0", "off", "false", "no")
 
 
+def _is_adaptive(solid):
+    from yapcad.construction import get_construction
+    from yapcad.sdf.node import meshing_from_construction
+    try:
+        meshing = meshing_from_construction(get_construction(solid))
+    except Exception:
+        return False
+    return bool(meshing and meshing.get("adaptive"))
+
+
 def simplify_finished(solid, simplify=None):
     """Simplify a *finished* SDF-authored part, as yapCAD does by default.
 
@@ -530,12 +540,13 @@ def simplify_finished(solid, simplify=None):
 
     :param simplify: ``True`` or ``False`` to decide here; ``None`` (the
         default) follows ``YAPCAD_SDF_SIMPLIFY``, which is on unless set to
-        ``0``/``off``.  Anything that is not an SDF-authored solid is
-        returned unchanged.
+        ``0``/``off`` -- except for an adaptive mesh, which is the
+        single-pass alternative to simplifying and is left as it is.
+        Anything that is not an SDF-authored solid is returned unchanged.
     """
     from yapcad.sdf.booleans import is_sdf_solid
     if simplify is None:
-        simplify = _enabled()
+        simplify = _enabled() and not _is_adaptive(solid)
     if not simplify or not is_sdf_solid(solid) or not solid[1]:
         return solid
     return simplify_solid(solid)

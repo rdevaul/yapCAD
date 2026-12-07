@@ -61,6 +61,15 @@ Mesh = namedtuple("Mesh", ("vertices", "normals", "triangles"))
 #: unconstrained directions in the QEF solve (Ju et al.'s truncation).
 QEF_TRUNCATION = 1e-2
 
+#: With ``adaptive``, the default number of times a cell may double, so the
+#: largest leaf is 32 finest cells across.
+ADAPTIVE_LEVELS = 5
+
+#: With ``adaptive``, the default error a merged cell may have, as a
+#: fraction of the finest cell.  At a tenth, merged meshes measure about as
+#: close to the field as uniform meshes simplified at their default.
+ADAPTIVE_TOLERANCE = 0.1
+
 
 # For an edge along axis ``a``, the four cells sharing it, in counter-
 # clockwise order seen from ``+a``.  The perpendicular axes are taken as
@@ -411,9 +420,63 @@ def proves_empty(node, resolution=64, bounds=None, padding=None, chunk=32,
     return float(values.min()) > lipschitz * 0.5 * math.sqrt(3.0) * spacing
 
 
+def solve_qef(ata, atb, mass, tally):
+    """Solve each cell's quadratic error function.
+
+    ``ata`` is ``(n, 9)``, ``atb`` and ``mass`` ``(n, 3)``, ``tally``
+    ``(n,)``.  Returns ``(centre, vertex)``: the mass point of each cell's
+    crossings, and the point minimising its QEF.
+
+    It is solved about the mass point, using a pseudo-inverse with
+    singular-value truncation rather than uniform damping.  ATA is
+    symmetric positive semi-definite, and its rank is the number of
+    directions the surface actually constrains: one inside a flat cell,
+    two along an edge, three at a corner.  Keeping only the
+    well-conditioned directions solves exactly for those and leaves the
+    vertex at the mass point along the rest.  Uniform Tikhonov damping
+    instead lets an ill-conditioned flat cell slide its vertex far along
+    the surface, which is what drives vertices out of their cells and
+    produces coincident points where two neighbours both clamp to the
+    corner they share.
+    """
+    matrices = ata.reshape(-1, 3, 3)
+    centre = mass / tally[:, None]
+    residual = atb - np.einsum("nij,nj->ni", matrices, centre)
+
+    evals, evecs = np.linalg.eigh(matrices)
+    largest = evals[:, 2:3]
+    keep = evals > QEF_TRUNCATION * largest
+    usable = keep & (evals > 0.0)
+    inverted = np.where(
+        usable, 1.0 / np.where(evals > 0.0, evals, 1.0), 0.0
+    )
+    projected = np.einsum("nik,ni->nk", evecs, residual) * inverted
+    vertices = centre + np.einsum("nik,nk->ni", evecs, projected)
+    # A cell with no usable direction keeps its mass point.
+    vertices = np.where(largest > 0.0, vertices, centre)
+    return centre, vertices
+
+
+def _adaptive_counts(counts, levels):
+    """Extend the lattice on its far side to whole leaves of the largest
+    size, so that the surface near that side can merge as far as anywhere
+    else; and keep the largest leaf to a quarter of the longest axis, so a
+    small part does not grow a lattice several times its own size.
+
+    The origin does not move, so the finest lattice points are the uniform
+    mesher's."""
+    longest = max(counts)
+    levels = max(0, min(int(levels), int(math.floor(math.log2(
+        max(longest / 4.0, 1.0))))))
+    leaf = 1 << levels
+    return tuple(-(-int(c) // leaf) * leaf for c in counts), levels
+
+
 def dual_contour(node, resolution=64, bounds=None, padding=None,
                  chunk=32, prune=True, backend=DEFAULT_BACKEND,
-                 cell_mm=None, sampling="chunks"):
+                 cell_mm=None, sampling="chunks", adaptive=False,
+                 levels=ADAPTIVE_LEVELS, tolerance=ADAPTIVE_TOLERANCE,
+                 balance=True):
     """Mesh the surface of ``node`` by dual contouring.
 
     :param resolution: cells across the longest axis of the region.
@@ -431,6 +494,19 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
         about a cell of the surface (:mod:`yapcad.sdf.octree`); the mesh is
         identical, with fewer field evaluations.  ``prune=False`` samples
         every corner either way.
+    :param adaptive: merge cells upward after sampling, where the merge
+        keeps the surface's topology and stays within ``tolerance``
+        (:func:`yapcad.sdf.octree.merge_cells`).  The finest cell is still
+        the one ``resolution`` or ``cell_mm`` sets, so the adaptive mesh
+        finds what the uniform one finds, with fewer triangles.
+    :param levels: with ``adaptive``, how many times a cell may double:
+        the largest leaf is ``2 ** levels`` finest cells across.
+    :param tolerance: with ``adaptive``, the error a merged cell may have,
+        as a fraction of the finest cell: the root-mean-square distance
+        from its vertex to the surface planes it gathers.
+    :param balance: with ``adaptive``, refuse merges that leave a leaf more
+        than one level coarser than a neighbour, which keeps triangles from
+        fanning out where leaf sizes change.
     :returns: a :class:`Mesh`.
 
     An empty :class:`Mesh` means the lattice found no surface, which is
@@ -440,12 +516,22 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
 
     The result is deterministic: identical arguments give identical arrays.
     """
+    if adaptive:
+        levels = int(levels)
+        tolerance = float(tolerance)
+        if levels < 0:
+            raise SdfError("dual_contour: levels must be non-negative")
+        if not (math.isfinite(tolerance) and tolerance >= 0.0):
+            raise SdfError(
+                "dual_contour: tolerance must be non-negative and finite")
     if sampling not in ("chunks", "octree"):
         raise SdfError(
             f"dual_contour: sampling must be 'chunks' or 'octree', "
             f"got {sampling!r}")
     origin, spacing, counts = _resolve_region(node, bounds, resolution,
                                               padding, cell_mm)
+    if adaptive:
+        counts, levels = _adaptive_counts(counts, levels)
     if prune and sampling == "octree":
         from yapcad.sdf.octree import sample_corners_octree
         values = sample_corners_octree(node, origin, spacing, counts,
@@ -497,6 +583,12 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
     mass = np.zeros((n_vertices, 3), dtype=float)
     tally = np.zeros(n_vertices, dtype=float)
     normal_sum = np.zeros((n_vertices, 3), dtype=float)
+    if adaptive:
+        # The error test needs the constant term of each QEF, and summing
+        # it in absolute coordinates would cancel badly away from the
+        # origin, so these are taken about the lattice origin instead.
+        atb_rel = np.zeros((n_vertices, 3), dtype=float)
+        btb_rel = np.zeros(n_vertices, dtype=float)
 
     eps = 1e-4 * spacing
     crossing_points = []
@@ -512,6 +604,10 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
         outer = (nrm[:, :, None] * nrm[:, None, :]).reshape(-1, 9)
         plane_d = np.sum(nrm * pts, axis=1)
         nb = nrm * plane_d[:, None]
+        if adaptive:
+            rel_d = np.sum(nrm * (pts - origin), axis=1)
+            nb_rel = nrm * rel_d[:, None]
+            dd_rel = rel_d * rel_d
 
         for offset in _QUAD_CELL_OFFSETS[axis]:
             ci, cj, ck, ok = _incident_cells(idx, offset, counts)
@@ -531,33 +627,15 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
                     cells, weights=nrm[ok, comp], minlength=n_vertices
                 )
             tally += np.bincount(cells, minlength=n_vertices)
+            if adaptive:
+                for comp in range(3):
+                    atb_rel[:, comp] += np.bincount(
+                        cells, weights=nb_rel[ok, comp],
+                        minlength=n_vertices)
+                btb_rel += np.bincount(cells, weights=dd_rel[ok],
+                                       minlength=n_vertices)
 
-    # Solve each cell's quadratic error function about its mass point, using
-    # a pseudo-inverse with singular-value truncation rather than uniform
-    # damping.  ATA is symmetric positive semi-definite, and its rank is the
-    # number of directions the surface actually constrains: one inside a
-    # flat cell, two along an edge, three at a corner.  Keeping only the
-    # well-conditioned directions solves exactly for those and leaves the
-    # vertex at the mass point along the rest.  Uniform Tikhonov damping
-    # instead lets an ill-conditioned flat cell slide its vertex far along
-    # the surface, which is what drives vertices out of their cells and
-    # produces coincident points where two neighbours both clamp to the
-    # corner they share.
-    matrices = ata.reshape(n_vertices, 3, 3)
-    centre = mass / tally[:, None]
-    residual = atb - np.einsum("nij,nj->ni", matrices, centre)
-
-    evals, evecs = np.linalg.eigh(matrices)
-    largest = evals[:, 2:3]
-    keep = evals > QEF_TRUNCATION * largest
-    usable = keep & (evals > 0.0)
-    inverted = np.where(
-        usable, 1.0 / np.where(evals > 0.0, evals, 1.0), 0.0
-    )
-    projected = np.einsum("nik,ni->nk", evecs, residual) * inverted
-    vertices = centre + np.einsum("nik,nk->ni", evecs, projected)
-    # A cell with no usable direction keeps its mass point.
-    vertices = np.where(largest > 0.0, vertices, centre)
+    centre, vertices = solve_qef(ata, atb, mass, tally)
 
     # Keep each vertex in its own cell; an unclamped QEF can place a vertex
     # far outside on a nearly-degenerate configuration and tangle the mesh.
@@ -565,12 +643,81 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
         cell_of_vertex] * spacing
     vertices = np.clip(vertices, cell_lo, cell_lo + spacing)
 
-    triangles = _emit_triangles(values, edge_idx, vertex_of, counts, vertices)
+    if not adaptive:
+        triangles = _emit_triangles(values, edge_idx, vertex_of, counts,
+                                    vertices)
+        vertices, triangles, kept = _weld_coincident(
+            vertices, triangles, cell_lo, centre, spacing)
+        triangles = _flip_degenerate(vertices, triangles)
+        normals = _vertex_normals(node, vertices, normal_sum[kept], eps,
+                                  backend)
+        return Mesh(vertices, normals, triangles)
+
+    from yapcad.sdf.octree import merge_cells
+    cell_ijk = np.stack(active_idx, axis=1)[cell_of_vertex]
+    simple = components[cell_of_vertex] == 1
+    quads = _emit_quads(values, edge_idx, vertex_of, counts)
+    # A merge can still leave a defect the uniform mesh does not have --
+    # most often a fan of zero-area triangles where a merged vertex lands
+    # on a sharp edge its finer neighbours also lie on.  Each pass splits
+    # the merged leaves that touch a defect back into their children and
+    # merges again, so it ends, at worst, at the uniform mesh.
+    cap = np.full(n_vertices, levels, dtype=np.int64)
+    for _ in range(levels + 1):
+        leaves = merge_cells(
+            values, origin, spacing, counts, cell_ijk, simple, vertices,
+            ata, atb_rel, btb_rel, mass, tally, levels=levels,
+            tolerance=tolerance * spacing, balance=balance, cap=cap)
+        mesh, kept = _assemble_leaves(node, leaves, quads, normal_sum, eps,
+                                      backend)
+        bad = kept[_defect_vertices(mesh)]
+        bad = bad[leaves.level[bad] > 0]
+        if bad.size == 0:
+            break
+        undo = np.isin(leaves.leaf_of, bad)
+        cap[undo] = np.minimum(cap[undo],
+                               leaves.level[leaves.leaf_of[undo]] - 1)
+    return mesh
+
+
+def _assemble_leaves(node, leaves, quads, normal_sum, eps, backend):
+    """Mesh the leaves: the finest quads with their corners mapped to
+    leaves, collapsed, split, welded and flipped as the uniform mesh is.
+    Returns the mesh and, per vertex, the leaf it came from."""
+    quads = [None if q is None else leaves.leaf_of[q] for q in quads]
+    triangles = _emit_triangles_from_quads(quads, leaves.vertices)
+    k = len(leaves.vertices)
+    leaf_normals = np.stack(
+        [np.bincount(leaves.leaf_of, weights=normal_sum[:, c], minlength=k)
+         for c in range(3)], axis=1)
     vertices, triangles, kept = _weld_coincident(
-        vertices, triangles, cell_lo, centre, spacing)
+        leaves.vertices, triangles, leaves.cell_lo, leaves.centre,
+        leaves.size[:, None])
     triangles = _flip_degenerate(vertices, triangles)
-    normals = _vertex_normals(node, vertices, normal_sum[kept], eps, backend)
-    return Mesh(vertices, normals, triangles)
+    normals = _vertex_normals(node, vertices, leaf_normals[kept], eps,
+                              backend)
+    return Mesh(vertices, normals, triangles), kept
+
+
+def _defect_vertices(mesh):
+    """Indices of the vertices on any defect :func:`manifold_defects`
+    counts."""
+    triangles = np.asarray(mesh.triangles)
+    if triangles.size == 0:
+        return np.zeros(0, dtype=np.int64)
+    edges = np.sort(np.concatenate([
+        triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]
+    ]), axis=1)
+    uniq, counts = np.unique(edges, axis=0, return_counts=True)
+    found = [uniq[counts != 2].ravel(),
+             triangles[degenerate_faces(np.asarray(mesh.vertices),
+                                        triangles)].ravel()]
+    keys = np.round(np.asarray(mesh.vertices) / epsilon).astype(np.int64)
+    _, inverse, at = np.unique(keys, axis=0, return_inverse=True,
+                               return_counts=True)
+    found.append(np.nonzero(at[inverse.ravel()] > 1)[0])
+    return np.unique(np.concatenate(found)).astype(np.int64)
+
 
 
 def _position_keys(vertices):
@@ -755,7 +902,8 @@ def _weld_coincident(vertices, triangles, cell_lo, centre, spacing):
         # vertex that can be merged is merged instead: what reaches here is
         # rare -- two components of one cell that pinch at a point.
         s = np.asarray(stranded)
-        inset = min(4.0 * epsilon, 0.25 * spacing)
+        size = spacing[s] if np.ndim(spacing) else spacing
+        inset = np.minimum(4.0 * epsilon, 0.25 * size)
         toward = centre[s] - vertices[s]
         length = np.linalg.norm(toward, axis=1, keepdims=True)
         step = np.where(length > 0.0,
@@ -764,7 +912,7 @@ def _weld_coincident(vertices, triangles, cell_lo, centre, spacing):
         # The step towards each vertex's own mass point separates two
         # components of one cell; the inset separates neighbouring cells.
         vertices[s] = np.clip(vertices[s] + step,
-                              cell_lo[s] + inset, cell_lo[s] + spacing - inset)
+                              cell_lo[s] + inset, cell_lo[s] + size - inset)
 
     kept = np.nonzero(~removed)[0]
     remap = np.full(n, -1, dtype=np.int64)
@@ -869,29 +1017,19 @@ def _flip_degenerate(vertices, triangles, rounds=8):
 _TIE_DIRECTION = np.array([0.5773502691, 0.5773614523, 0.5773390859])
 
 
-def _emit_triangles(values, edge_idx, vertex_of, counts, vertices=None):
-    """One quad per interior crossing edge, split into two triangles.
+def _emit_quads(values, edge_idx, vertex_of, counts):
+    """One quad per interior crossing edge, per axis (``None`` where an
+    axis has none), wound counter-clockwise seen from outside the solid.
 
     Winding is taken from the direction the field increases along the edge,
-    so every triangle comes out counter-clockwise seen from outside the
-    solid — yapCAD's convention, and what makes ``volumeof`` positive.
-
-    Given ``vertices``, each quad is split along whichever diagonal leaves
-    its worse triangle the better shaped.  A fixed diagonal makes a
-    zero-area triangle whenever three of the quad's vertices are clamped
-    onto one line of the lattice, and that triangle is load-bearing: it
-    closes the mesh by index while having no normal for anything that
-    reads it (#85).
+    so every triangle made from these comes out counter-clockwise seen from
+    outside -- yapCAD's convention, and what makes ``volumeof`` positive.
     """
-    pieces = []
-    if vertices is not None:
-        _, inverse, counts_at = np.unique(
-            _position_keys(vertices), axis=0,
-            return_inverse=True, return_counts=True)
-        shared = counts_at[inverse.ravel()] > 1
+    quads = []
     for axis in range(3):
         idx = edge_idx[axis]
         if idx[0].size == 0:
+            quads.append(None)
             continue
 
         corners = []
@@ -901,6 +1039,7 @@ def _emit_triangles(values, edge_idx, vertex_of, counts, vertices=None):
             valid &= ok
             corners.append((ci, cj, ck, offset))
         if not np.any(valid):
+            quads.append(None)
             continue
 
         # Each quad corner is the vertex of the component, in that cell,
@@ -916,7 +1055,59 @@ def _emit_triangles(values, edge_idx, vertex_of, counts, vertices=None):
         inside_first = (values[tuple(lower)][idx] < 0.0)[valid]
         flip = ~inside_first
         quad[flip] = quad[flip][:, ::-1]
+        quads.append(quad)
+    return quads
 
+
+def _emit_triangles(values, edge_idx, vertex_of, counts, vertices=None):
+    """One quad per interior crossing edge, split into two triangles.
+
+    Given ``vertices``, each quad is split along whichever diagonal leaves
+    its worse triangle the better shaped.  A fixed diagonal makes a
+    zero-area triangle whenever three of the quad's vertices are clamped
+    onto one line of the lattice, and that triangle is load-bearing: it
+    closes the mesh by index while having no normal for anything that
+    reads it (#85).
+    """
+    return _emit_triangles_from_quads(
+        _emit_quads(values, edge_idx, vertex_of, counts), vertices)
+
+
+def _collapse_quads(quad):
+    """Quads whose corners merged into fewer leaves.
+
+    Around a lattice edge the four cells are consecutive, and leaves are
+    boxes, so two corners in one leaf are always neighbours in the cycle:
+    four distinct corners stay a quad, three make a triangle (the repeated
+    corner dropped, the cyclic order and so the winding kept), and two or
+    one make nothing.  Returns ``(quads, triangles)``.
+    """
+    same = quad == np.roll(quad, -1, axis=1)
+    repeats = same.sum(axis=1)
+    keep = quad[repeats == 0]
+    tri = quad[repeats == 1]
+    if len(tri):
+        drop = np.argmax(same[repeats == 1], axis=1)
+        order = (drop[:, None] + np.arange(1, 4)[None, :]) % 4
+        tri = np.take_along_axis(tri, order, axis=1)[:, :3]
+    else:
+        tri = tri[:, :3]
+    return keep, tri
+
+
+def _emit_triangles_from_quads(quads, vertices=None):
+    """Split each axis's quads into triangles, collapsing any whose
+    corners share a vertex."""
+    pieces = []
+    if vertices is not None:
+        _, inverse, counts_at = np.unique(
+            _position_keys(vertices), axis=0,
+            return_inverse=True, return_counts=True)
+        shared = counts_at[inverse.ravel()] > 1
+    for quad in quads:
+        if quad is None:
+            continue
+        quad, tri = _collapse_quads(quad)
         if vertices is None:
             other = np.zeros(len(quad), dtype=bool)
         else:
@@ -940,7 +1131,7 @@ def _emit_triangles(values, edge_idx, vertex_of, counts, vertices=None):
         keep = quad[~other]
         swap = quad[other]
         pieces.extend([keep[:, [0, 1, 2]], keep[:, [0, 2, 3]],
-                       swap[:, [0, 1, 3]], swap[:, [1, 2, 3]]])
+                       swap[:, [0, 1, 3]], swap[:, [1, 2, 3]], tri])
 
     if not pieces:
         return np.zeros((0, 3), dtype=np.int64)
