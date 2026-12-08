@@ -38,16 +38,13 @@ from collections import namedtuple
 
 import numpy as np
 
-from yapcad.sdf.evaluate import DEFAULT_BACKEND, evaluate, evaluate_batches
+from yapcad.sdf.evaluate import DEFAULT_BACKEND, evaluate
 from yapcad.sdf.node import SdfError
 
 #: What :func:`sample_corners_octree` returns: the corner lattice, and how
 #: many block centres and corners it evaluated to fill it.
 OctreeSample = namedtuple(
     "OctreeSample", ("values", "centre_evaluations", "corner_evaluations"))
-
-#: Corners evaluated per batch.
-_BATCH = 1 << 16
 
 #: Proved blocks at least this many cells across are filled one slice at a
 #: time; smaller ones, which are far more numerous, in one vectorised write.
@@ -66,6 +63,53 @@ def root_size(counts):
     return 1 << max(0, math.ceil(math.log2(longest)))
 
 
+def _check_leaf(leaf):
+    leaf = int(leaf)
+    if leaf < 1 or leaf & (leaf - 1):
+        raise SdfError(f"octree leaf must be a power of two, got {leaf}")
+    return leaf
+
+
+def _usable_lipschitz(node):
+    lipschitz = node.lipschitz
+    return math.isfinite(lipschitz) and lipschitz > 0.0
+
+
+def _descend(node, origin, spacing, counts, leaf, backend, proved=None):
+    """Walk the tree from the root down to ``leaf`` cells, splitting every
+    block R1 cannot prove empty.
+
+    :param proved: called as ``proved(lo, hi, value, size)`` with each
+        level's proved blocks, if given.
+    :returns: ``(keys, size, centre_evaluations)``: the unproved blocks at
+        the leaf size, in key order.
+    """
+    lipschitz = node.lipschitz
+    size = root_size(counts)
+    keys = np.zeros((1, 3), dtype=np.int64)
+    centre_evaluations = 0
+    while size > leaf:
+        lo = keys * size
+        hi = np.minimum(lo + size, counts)
+        centres = origin + 0.5 * (lo + hi).astype(float) * spacing
+        radii = 0.5 * spacing * np.linalg.norm((hi - lo).astype(float),
+                                               axis=1)
+        found = np.asarray(evaluate(node, centres, backend=backend),
+                           dtype=float).reshape(-1)
+        centre_evaluations += len(keys)
+        far = np.abs(found) > lipschitz * (radii + spacing)
+        if proved is not None:
+            proved(lo[far], hi[far], found[far], size)
+
+        near = keys[~far]
+        size //= 2
+        keys = (2 * near[:, None, :] + _CHILDREN[None, :, :]).reshape(-1, 3)
+        # Children that start past the last corner hold nothing: the corner
+        # on the lattice's far face belongs to the block below it.
+        keys = keys[np.all(keys * size < counts, axis=1)]
+    return keys, size, centre_evaluations
+
+
 def sample_corners_octree(node, origin, spacing, counts, leaf=2,
                           backend=DEFAULT_BACKEND):
     """Fill the ``(nx+1, ny+1, nz+1)`` corner lattice, sampling only the
@@ -78,49 +122,61 @@ def sample_corners_octree(node, origin, spacing, counts, leaf=2,
     A node with no usable Lipschitz bound cannot prove anything, so every
     corner is sampled.
     """
-    leaf = int(leaf)
-    if leaf < 1 or leaf & (leaf - 1):
-        raise SdfError(f"octree leaf must be a power of two, got {leaf}")
+    leaf = _check_leaf(leaf)
     origin = np.asarray(origin, dtype=float)
     spacing = float(spacing)
     counts = np.asarray(counts, dtype=np.int64)
     shape = tuple(int(c) + 1 for c in counts)
-    lipschitz = node.lipschitz
-    if not (math.isfinite(lipschitz) and lipschitz > 0.0):
+    if not _usable_lipschitz(node):
         from yapcad.sdf.contour import sample_corners
         dense = sample_corners(node, origin, spacing, tuple(counts),
                                prune=False, backend=backend)
         return OctreeSample(dense, 0, dense.size)
 
     values = np.full(shape, np.nan, dtype=float)
-    size = root_size(counts)
-    keys = np.zeros((1, 3), dtype=np.int64)
-    centre_evaluations = 0
 
-    while size > leaf:
-        lo = keys * size
-        hi = np.minimum(lo + size, counts)
-        centres = origin + 0.5 * (lo + hi).astype(float) * spacing
-        radii = 0.5 * spacing * np.linalg.norm((hi - lo).astype(float),
-                                               axis=1)
-        found = np.asarray(evaluate(node, centres, backend=backend),
-                           dtype=float).reshape(-1)
-        centre_evaluations += len(keys)
-        far = np.abs(found) > lipschitz * (radii + spacing)
-        _fill(values, lo[far], hi[far], found[far], size)
+    def proved(lo, hi, found, size):
+        _fill(values, lo, hi, found, size)
 
-        near = keys[~far]
-        size //= 2
-        keys = (2 * near[:, None, :] + _CHILDREN[None, :, :]).reshape(-1, 3)
-        # Children that start past the last corner hold nothing: the corner
-        # on the lattice's far face belongs to the block below it.
-        keys = keys[np.all(keys * size < counts, axis=1)]
-
-    corner_evaluations = _sample_leaves(node, values, origin, spacing,
-                                        counts, keys, size, backend)
+    keys, size, centre_evaluations = _descend(
+        node, origin, spacing, counts, leaf, backend, proved)
+    flat = _leaf_corners(keys, size, counts, shape)
+    values.reshape(-1)[flat] = _evaluate_flat(node, flat, shape, origin,
+                                              spacing, backend)
     if np.isnan(values).any():      # pragma: no cover - an internal error
         raise SdfError("octree sampling left corners unfilled")
-    return OctreeSample(values, centre_evaluations, corner_evaluations)
+    return OctreeSample(values, centre_evaluations, len(flat))
+
+
+def sample_band(node, origin, spacing, counts, leaf=2,
+                backend=DEFAULT_BACKEND):
+    """The corners :func:`sample_corners_octree` samples, and only those,
+    as a :class:`~yapcad.sdf.lattice.SparseLattice` (stage B2): nothing the
+    size of the full lattice is allocated.
+
+    A node with no usable Lipschitz bound gets the dense lattice instead,
+    as a :class:`~yapcad.sdf.lattice.DenseLattice`.
+    """
+    from yapcad.sdf.lattice import DenseLattice, SparseLattice
+    leaf = _check_leaf(leaf)
+    origin = np.asarray(origin, dtype=float)
+    spacing = float(spacing)
+    counts = np.asarray(counts, dtype=np.int64)
+    shape = tuple(int(c) + 1 for c in counts)
+    if not _usable_lipschitz(node):
+        return DenseLattice(sample_corners_octree(
+            node, origin, spacing, counts, leaf, backend).values)
+    keys, size, _ = _descend(node, origin, spacing, counts, leaf, backend)
+    lattice = SparseLattice(node, origin, spacing, shape, backend)
+    wanted = np.zeros(0, dtype=bool)
+    if len(keys):
+        lo = keys * size
+        hi = np.minimum(lo + size, counts)
+        for idx, inside in _block_corners(lo, hi, size):
+            idx = idx[inside]
+            wanted = lattice.mark(idx[:, 0], idx[:, 1], idx[:, 2], wanted)
+    lattice.evaluate_marked(wanted)
+    return lattice
 
 
 def _fill(values, lo, hi, found, size):
@@ -150,30 +206,24 @@ def _block_corners(lo, hi, size):
                 yield idx, np.all(idx <= hi, axis=1)
 
 
-def _sample_leaves(node, values, origin, spacing, counts, keys, size,
-                   backend):
-    """Sample every corner of the unproved leaf blocks, each once."""
+def _leaf_corners(keys, size, counts, shape):
+    """The flat index of every corner of the unproved leaf blocks, each
+    once, sorted: C order, so the batches come in a fixed order."""
     if len(keys) == 0:
-        return 0
+        return np.zeros(0, dtype=np.int64)
     lo = keys * size
     hi = np.minimum(lo + size, counts)
-    wanted = np.zeros(values.shape, dtype=bool)
-    for idx, inside in _block_corners(lo, hi, size):
-        wanted[idx[inside, 0], idx[inside, 1], idx[inside, 2]] = True
-    # C order, so each corner once and the batches in a fixed order.
-    flat = np.flatnonzero(wanted)
-    del wanted
-    ijk = np.unravel_index(flat, values.shape)
-    # The same arithmetic as the dense lattice, so the same coordinates.
-    points = np.empty((len(flat), 3), dtype=float)
-    for a in range(3):
-        points[:, a] = origin[a] + ijk[a].astype(float) * spacing
-    batches = [points[start:start + _BATCH]
-               for start in range(0, len(points), _BATCH)]
-    sampled = np.concatenate(
-        evaluate_batches(node, batches, backend=backend))
-    values.reshape(-1)[flat] = sampled
-    return len(flat)
+    _, sy, sz = shape
+    parts = [((idx[inside, 0] * sy + idx[inside, 1]) * sz + idx[inside, 2])
+             for idx, inside in _block_corners(lo, hi, size)]
+    return np.unique(np.concatenate(parts))
+
+
+def _evaluate_flat(node, flat, shape, origin, spacing, backend):
+    from yapcad.sdf.lattice import evaluate_points, lattice_points
+    ijk = np.unravel_index(flat, shape)
+    return evaluate_points(node, lattice_points(ijk, origin, spacing),
+                           backend=backend)
 
 
 # ---------------------------------------------------------------------------
@@ -221,15 +271,19 @@ _CORNERS = [_point(2 * (c & 1), 2 * ((c >> 1) & 1), 2 * ((c >> 2) & 1))
             for c in range(8)]
 
 
-def _topology_safe(values, lo, half):
+def _topology_safe(lattice, lo, half):
     """Whether merging the 8 children of each parent keeps the surface's
     topology: the sign at each edge, face and centre midpoint matches a
-    corner it spans, and the parent's own corners give one component."""
+    corner it spans, and the parent's own corners give one component.
+
+    :param lattice: a :mod:`~yapcad.sdf.lattice` lattice, or a dense array.
+    """
     from yapcad.sdf.contour import _COMPONENT_COUNT
-    inside = np.empty((len(lo), 27), dtype=bool)
-    for n, p in enumerate(_POINTS):
-        at = lo + p * half
-        inside[:, n] = values[at[:, 0], at[:, 1], at[:, 2]] < 0.0
+    from yapcad.sdf.lattice import DenseLattice
+    if isinstance(lattice, np.ndarray):
+        lattice = DenseLattice(lattice)
+    at = lo[:, None, :] + _POINTS[None, :, :] * half       # (n, 27, 3)
+    inside = lattice.at(at[..., 0], at[..., 1], at[..., 2]) < 0.0
     safe = np.ones(len(lo), dtype=bool)
     for mid, ends in _SAFETY:
         safe &= (inside[:, ends] == inside[:, [mid]]).any(axis=1)
@@ -241,19 +295,30 @@ def _topology_safe(values, lo, half):
 
 def _balanced(cell_ijk, level, counts, l, gkey):
     """Whether merging each parent at level ``l`` leaves every leaf within
-    a parent's reach no more than one level finer than it."""
+    a parent's reach no more than one level finer than it.
+
+    The finest level present in each block of ``2 ** (l - 1)`` cells is
+    kept for the occupied blocks only, in a
+    :class:`~yapcad.sdf.lattice.BrickIndex`.
+    """
+    from yapcad.sdf.lattice import BrickIndex
     shift = l - 1
-    blocks = cell_ijk >> shift
-    shape = tuple(int(c) for c in (np.asarray(counts) >> shift) + 3)
-    finest = np.full(shape, np.iinfo(np.int16).max, dtype=np.int16)
-    np.minimum.at(finest, tuple((blocks + 1).T), level.astype(np.int16))
+    # Blocks, padded by one on each side, so a parent's ring never leaves
+    # the index space.
+    index = BrickIndex((np.asarray(counts, dtype=np.int64) >> shift) + 3)
+    blocks = (cell_ijk >> shift) + 1
+    slot = index.slots(blocks[:, 0], blocks[:, 1], blocks[:, 2],
+                       allocate=True)
+    finest = np.full(len(index), np.iinfo(np.int16).max, dtype=np.int16)
+    np.minimum.at(finest, slot, level.astype(np.int16))
     ok = np.ones(len(gkey), dtype=bool)
     base = 2 * gkey            # padded index of the block before the parent
     for dx in range(4):
         for dy in range(4):
             for dz in range(4):
-                ok &= finest[base[:, 0] + dx, base[:, 1] + dy,
-                             base[:, 2] + dz] >= shift
+                ring = index.slots(base[:, 0] + dx, base[:, 1] + dy,
+                                   base[:, 2] + dz)
+                ok &= (ring < 0) | (finest[np.maximum(ring, 0)] >= shift)
     return ok
 
 
@@ -263,7 +328,8 @@ def merge_cells(values, origin, spacing, counts, cell_ijk, simple, vertices,
     """Merge finest cells upward into larger leaves (§3 of
     ``docs/sdf-adaptive-contouring.md``).
 
-    :param values: the corner lattice.
+    :param values: the corner lattice, a :mod:`~yapcad.sdf.lattice`
+        lattice or a dense array.
     :param cell_ijk: ``(n, 3)`` finest cell of each vertex.
     :param simple: ``(n,)`` whether that cell has one surface component.
     :param vertices: ``(n, 3)`` the finest-cell vertices.
@@ -303,8 +369,12 @@ def merge_cells(values, origin, spacing, counts, cell_ijk, simple, vertices,
         size = 1 << l
         half = size >> 1
         key = cell_ijk >> l
-        gkey, group = np.unique(key, axis=0, return_inverse=True)
+        _, gy, gz = (counts >> l) + 1
+        _, first, group = np.unique((key[:, 0] * gy + key[:, 1]) * gz
+                                    + key[:, 2], return_index=True,
+                                    return_inverse=True)
         group = group.ravel()
+        gkey = key[first]
         m = len(gkey)
         able = ready & (level == l - 1)
         if cap is not None:
@@ -322,8 +392,11 @@ def merge_cells(values, origin, spacing, counts, cell_ijk, simple, vertices,
             break
 
         # Sum the QEFs of the candidates' vertices.
-        member = np.isin(group, idx)
-        g = np.searchsorted(idx, group[member])
+        rank = np.full(m, -1, dtype=np.int64)
+        rank[idx] = np.arange(len(idx))
+        g = rank[group]
+        member = g >= 0
+        g = g[member]
         k = len(idx)
 
         def total(a):
@@ -348,9 +421,9 @@ def merge_cells(values, origin, spacing, counts, cell_ijk, simple, vertices,
 
         # Each accepted parent's leaf is named by its first vertex.
         chosen = idx[accept]
-        first = np.full(m, n, dtype=np.int64)
-        np.minimum.at(first, group, np.arange(n))
-        merged = np.isin(group, chosen)
+        taken = np.zeros(m, dtype=bool)
+        taken[chosen] = True
+        merged = taken[group]
         leaf[merged] = first[group[merged]]
         level[merged] = l
         position[first[chosen]] = solved[accept]

@@ -500,10 +500,12 @@ though. Genuinely adaptive *output* — variable leaf depth with QEF-error
 collapse — needs the crack-patching cell/face/edge traversal of Ju et al. and
 is deferred; `sdf-adaptive-contouring.md` is the plan, and its stage A, an
 octree that samples only corners near the surface
-(`dual_contour(..., sampling="octree")`), is built, and so is the first
-half of stage B, adaptive output (`adaptive=True`): finest cells merged
-upward under Ju et al.'s topology test and a QEF error bound, and meshed by
-mapping the finest quads to their leaves. The tests assert that
+(`dual_contour(..., sampling="octree")`, held as a sparse band of
+bricks), is built, and so is stage B, adaptive output (`adaptive=True`):
+finest cells merged upward under Ju et al.'s topology test and a QEF error
+bound, and meshed by mapping the finest quads to their leaves. With
+`sampling="auto"`, the default, lattices above 2^25 corners are sampled
+into the band, so memory follows the surface rather than the box. The tests assert that
 pruned, unpruned and octree-sampled meshing agree bit-for-bit, which is what
 makes the optimisation safe to trust.
 

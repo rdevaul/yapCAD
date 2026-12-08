@@ -1,10 +1,10 @@
 # Adaptive dual contouring: implementation design
 
-Status: stage A (octree sampling, `sampling="octree"`) and the first half
-of stage B (merging and meshing mixed-size leaves, `adaptive=True`) are
-implemented in `yapcad/sdf/octree.py` and `contour.py`, opt-in. Storing the
-band sparsely (the rest of stage B) and stages C and D remain (#94). §3
-builds the tree bottom-up (§7, decision 6).
+Status: stages A (octree sampling) and B (merging and meshing mixed-size
+leaves, `adaptive=True`, over a sparse band) are implemented in
+`yapcad/sdf/octree.py`, `lattice.py` and `contour.py`; adaptive output is
+opt-in. Stages C and D remain (#94). §3 builds the tree bottom-up (§7,
+decision 6).
 
 `sdf-meshing-and-simplifier-performance.md` ("Fix two") makes the case for
 feature-size responsive meshing and names the literature. `SDF-DESIGN.md` §5.1
@@ -70,8 +70,11 @@ stored), its sign configuration, and one QEF accumulator per surface
 component, as the uniform mesher keeps today. As built (B1), leaves are
 held per finest-cell vertex: the leaf each vertex belongs to and the
 leaf's level, with the box following from the vertex's cell and the
-level. The band of `cell_min` cells R1 leaves is still a dense lattice;
-storing it sparsely, keyed by finest-lattice index, is B2.
+level. The band of `cell_min` cells R1 leaves is held in bricks of
+8×8×8 corners (B2, `yapcad/sdf/lattice.py`): a dense directory of bricks,
+512 times smaller than the lattice, names the bricks in use, so finding a
+corner is two array lookups and memory follows the surface. The active
+cells and the balance test's per-block levels are held the same way.
 
 The root is **cubic**: `2^D` finest cells across, with
 `D = ceil(log2(n))` for `n` the largest per-axis cell count of the padded
@@ -300,9 +303,37 @@ four cells wide, they cannot merge past their width. A wall thinner than a
 leaf cannot merge at all (one vertex cannot stand for both faces), so the
 1.5-cell wall of the fixture meshes exactly as the uniform mesher does.
 
-**B2. Sparse band.** Store the band R1 leaves by finest-lattice key rather
-than as a dense lattice, so memory and the stage A scatter cost follow the
-surface instead of the bounding box.
+**B2. Sparse band (built).** The band R1 leaves is held in bricks rather
+than as a dense lattice (`octree.sample_band`, `lattice.SparseLattice`), so
+memory and the stage A scatter cost follow the surface instead of the
+bounding box. The mesher reads a lattice only through two questions -- the
+value at given corners, and the edges that cross -- which a dense and a
+sparse lattice both answer, so one code path serves both. A corner outside
+the band is evaluated when first asked for (the 27-point topology test
+reaches up to `2 ** levels` cells from the surface); such a corner lies in
+a proved block, so its exact value has the sign the dense lattice gives it,
+and only its sign is read. Sorted keys with binary search were tried
+first and were slower than the dense lattice; bricks are as fast or faster.
+`sampling="auto"`, now the default, uses the band above 2^25 corners
+(`contour.SPARSE_SAMPLING_CORNERS`) and chunks below it, where they are as
+fast with the compiled backend and the band is a large part of a small
+lattice anyway. Every mesh is byte-identical to before, on numpy and numba.
+
+Measured with numba, peak traced memory and time, before and after B2
+(interleaved runs; times vary by about 20% between runs on this machine):
+
+| part | before | after, chunks | after, band |
+|---|---|---|---|
+| sphere r 20, res 512, uniform | 5.8 GB, 6.4–7.8 s | 2.2 GB, 5.9 s | 1.3 GB, 6.5 s |
+| sphere r 20, res 512, adaptive | 6.6 GB, 10.6–11.6 s | 2.3 GB, 8.1 s | 1.6 GB, 7.1–7.3 s |
+| engraved plate, cell 0.03, uniform | 1.2 GB, 2.8–4.0 s | 0.7 GB, 2.7 s | 0.6 GB, 3.4 s |
+| sphere r 2 in a 100 mm box, res 400, numpy | 634 MB, 0.5 s | -- | 2 MB, 0.02 s |
+
+Most of the gain on the chunked path is the per-cell index arrays
+(eight bytes a cell each, three of them) that the bricks replace. The
+adaptive sphere at resolution 1024, which before would have needed over
+40 GB, now meshes clean in 26 s at a 6.1 GB peak; what remains is
+proportional to the surface (crossings, quads and QEFs).
 *Conformance fixture*, from the start: a box landing on and off lattice
 planes, a sphere, a torus, a gyroid slab, a thin wall at 1.5 cells, corner
 pinches, nested shells, a 0.5 mm pocket in a slab, and #94's engraved plate.
