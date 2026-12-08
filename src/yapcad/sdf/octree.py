@@ -174,3 +174,196 @@ def _sample_leaves(node, values, origin, spacing, counts, keys, size,
         evaluate_batches(node, batches, backend=backend))
     values.reshape(-1)[flat] = sampled
     return len(flat)
+
+
+# ---------------------------------------------------------------------------
+# Merging cells upward (stage B)
+# ---------------------------------------------------------------------------
+
+#: What :func:`merge_cells` returns.  ``leaf_of`` maps each finest-cell
+#: vertex to its leaf; the other arrays are per leaf: its vertex, the mass
+#: point of its crossings, the low corner of its box, the box's edge, and
+#: its level (0 for a finest cell).
+Leaves = namedtuple(
+    "Leaves", ("leaf_of", "vertices", "centre", "cell_lo", "size", "level"))
+
+#: The 27 sample points of a parent cell, as offsets in half-parent units.
+_POINTS = np.array(
+    [(x, y, z) for x in range(3) for y in range(3) for z in range(3)],
+    dtype=np.int64)
+
+
+def _point(a, b, c):
+    return a * 9 + b * 3 + c
+
+
+def _safety_rules():
+    """The Gerstner-Pajarola conditions Ju et al. (2002) use: each
+    non-corner point of the 27, with the corners its sign must match at
+    least one of."""
+    rules = []
+    for p in _POINTS:
+        middles = [a for a in range(3) if p[a] == 1]
+        if not middles:
+            continue
+        ends = []
+        for bits in range(1 << len(middles)):
+            q = p.copy()
+            for n, a in enumerate(middles):
+                q[a] = 2 * ((bits >> n) & 1)
+            ends.append(_point(*q))
+        rules.append((_point(*p), ends))
+    return rules
+
+
+_SAFETY = _safety_rules()
+_CORNERS = [_point(2 * (c & 1), 2 * ((c >> 1) & 1), 2 * ((c >> 2) & 1))
+            for c in range(8)]
+
+
+def _topology_safe(values, lo, half):
+    """Whether merging the 8 children of each parent keeps the surface's
+    topology: the sign at each edge, face and centre midpoint matches a
+    corner it spans, and the parent's own corners give one component."""
+    from yapcad.sdf.contour import _COMPONENT_COUNT
+    inside = np.empty((len(lo), 27), dtype=bool)
+    for n, p in enumerate(_POINTS):
+        at = lo + p * half
+        inside[:, n] = values[at[:, 0], at[:, 1], at[:, 2]] < 0.0
+    safe = np.ones(len(lo), dtype=bool)
+    for mid, ends in _SAFETY:
+        safe &= (inside[:, ends] == inside[:, [mid]]).any(axis=1)
+    config = np.zeros(len(lo), dtype=np.int64)
+    for c, n in enumerate(_CORNERS):
+        config |= inside[:, n].astype(np.int64) << c
+    return safe & (_COMPONENT_COUNT[config] <= 1)
+
+
+def _balanced(cell_ijk, level, counts, l, gkey):
+    """Whether merging each parent at level ``l`` leaves every leaf within
+    a parent's reach no more than one level finer than it."""
+    shift = l - 1
+    blocks = cell_ijk >> shift
+    shape = tuple(int(c) for c in (np.asarray(counts) >> shift) + 3)
+    finest = np.full(shape, np.iinfo(np.int16).max, dtype=np.int16)
+    np.minimum.at(finest, tuple((blocks + 1).T), level.astype(np.int16))
+    ok = np.ones(len(gkey), dtype=bool)
+    base = 2 * gkey            # padded index of the block before the parent
+    for dx in range(4):
+        for dy in range(4):
+            for dz in range(4):
+                ok &= finest[base[:, 0] + dx, base[:, 1] + dy,
+                             base[:, 2] + dz] >= shift
+    return ok
+
+
+def merge_cells(values, origin, spacing, counts, cell_ijk, simple, vertices,
+                ata, atb_rel, btb_rel, mass, tally, levels=5,
+                tolerance=None, balance=True, cap=None):
+    """Merge finest cells upward into larger leaves (§3 of
+    ``docs/sdf-adaptive-contouring.md``).
+
+    :param values: the corner lattice.
+    :param cell_ijk: ``(n, 3)`` finest cell of each vertex.
+    :param simple: ``(n,)`` whether that cell has one surface component.
+    :param vertices: ``(n, 3)`` the finest-cell vertices.
+    :param ata, mass, tally: each vertex's QEF, as
+        :func:`~yapcad.sdf.contour.dual_contour` accumulates it.
+    :param atb_rel, btb_rel: its linear and constant terms, about
+        ``origin``.
+    :param levels: the most times a cell may double.
+    :param tolerance: the root-mean-square plane distance a merged vertex
+        may have, in model units.
+    :param balance: refuse merges that would leave a neighbouring leaf more
+        than one level finer.
+    :param cap: ``(n,)`` the highest level each vertex's leaf may reach,
+        where an earlier attempt found a merge that made a defect.
+    :returns: :class:`Leaves`.
+
+    One level at a time, the up to eight children of a parent cell merge
+    when every child is a leaf of the level below with at most one
+    component, the parent lies wholly inside the lattice, the 27-point
+    topology test passes, and the parent's QEF, the sum of its children's,
+    is solved within ``tolerance`` inside the parent's box.  Every decision
+    at a level is made from the state at its start, so the result does not
+    depend on order.
+    """
+    from yapcad.sdf.contour import solve_qef
+    n = len(vertices)
+    counts = np.asarray(counts, dtype=np.int64)
+    leaf = np.arange(n, dtype=np.int64)
+    level = np.zeros(n, dtype=np.int64)
+    position = np.array(vertices, dtype=float, copy=True)
+    tol2 = float(tolerance) ** 2 if tolerance is not None else 0.0
+    ready = np.asarray(simple, dtype=bool).copy()
+
+    for l in range(1, int(levels) + 1):
+        if n == 0:
+            break
+        size = 1 << l
+        half = size >> 1
+        key = cell_ijk >> l
+        gkey, group = np.unique(key, axis=0, return_inverse=True)
+        group = group.ravel()
+        m = len(gkey)
+        able = ready & (level == l - 1)
+        if cap is not None:
+            able &= cap >= l
+        bad = np.bincount(group, weights=~able, minlength=m) > 0
+        lo = gkey * size
+        ok = ~bad & np.all(lo + size <= counts, axis=1)
+        idx = np.nonzero(ok)[0]
+        if len(idx):
+            safe = _topology_safe(values, lo[idx], half)
+            idx = idx[safe]
+        if len(idx) and balance:
+            idx = idx[_balanced(cell_ijk, level, counts, l, gkey[idx])]
+        if len(idx) == 0:
+            break
+
+        # Sum the QEFs of the candidates' vertices.
+        member = np.isin(group, idx)
+        g = np.searchsorted(idx, group[member])
+        k = len(idx)
+
+        def total(a):
+            a = a[member]
+            if a.ndim == 1:
+                return np.bincount(g, weights=a, minlength=k)
+            return np.stack([np.bincount(g, weights=a[:, c], minlength=k)
+                             for c in range(a.shape[1])], axis=1)
+
+        A, b, c, M, T = (total(ata), total(atb_rel), total(btb_rel),
+                         total(mass), total(tally))
+        _, solved = solve_qef(A, b + np.einsum(
+            "nij,j->ni", A.reshape(-1, 3, 3), origin), M, T)
+        box_lo = origin + lo[idx].astype(float) * spacing
+        solved = np.clip(solved, box_lo, box_lo + size * spacing)
+        x = solved - origin
+        error = (np.einsum("ni,nij,nj->n", x, A.reshape(-1, 3, 3), x)
+                 - 2.0 * np.einsum("ni,ni->n", b, x) + c)
+        accept = error <= tol2 * T
+        if not accept.any():
+            break
+
+        # Each accepted parent's leaf is named by its first vertex.
+        chosen = idx[accept]
+        first = np.full(m, n, dtype=np.int64)
+        np.minimum.at(first, group, np.arange(n))
+        merged = np.isin(group, chosen)
+        leaf[merged] = first[group[merged]]
+        level[merged] = l
+        position[first[chosen]] = solved[accept]
+
+    names, leaf_of = np.unique(leaf, return_inverse=True)
+    leaf_of = leaf_of.ravel()
+    k = len(names)
+    lv = level[names]
+    size = spacing * (1 << lv).astype(float)
+    cell_lo = origin + ((cell_ijk[names] >> lv[:, None]) << lv[:, None]
+                        ).astype(float) * spacing
+    mass_sum = np.stack([np.bincount(leaf_of, weights=mass[:, c],
+                                     minlength=k) for c in range(3)], axis=1)
+    centre = mass_sum / np.bincount(leaf_of, weights=tally, minlength=k)[:,
+                                                                          None]
+    return Leaves(leaf_of, position[names], centre, cell_lo, size, lv)

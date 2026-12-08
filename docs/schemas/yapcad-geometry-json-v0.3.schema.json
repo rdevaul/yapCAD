@@ -205,6 +205,25 @@
                 "numba"
               ],
               "description": "What evaluated the field while meshing. Absent means numpy, the reference; the compiled backend agrees with it to rounding and not bit for bit."
+            },
+            "adaptive": {
+              "type": "object",
+              "properties": {
+                "coarsest": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "tolerance": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "coarsest",
+                "tolerance"
+              ],
+              "additionalProperties": false,
+              "description": "Present when cells were merged upward. In cells, like resolution, so it survives a transform: coarsest is the cells across at the largest leaf allowed (resolution divided by a power of two), tolerance the error a merged cell may have as a fraction of the finest cell."
             }
           },
           "description": "Meshing parameters are recorded so the preview is reproducible, which matters because yapCAD signs packages."

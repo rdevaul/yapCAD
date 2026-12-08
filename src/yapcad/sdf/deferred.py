@@ -123,7 +123,9 @@ def realize(target, simplify=False, **overrides):
     still holding the plan.  A solid that already has its mesh is returned
     untouched, so this is safe to call defensively.
 
-    :param simplify: simplify the new mesh against its field.  Off by
+    :param simplify: simplify the new mesh against its field.  ``None``
+        follows ``YAPCAD_SDF_SIMPLIFY``, except that an adaptive mesh is not
+        simplified (:func:`~yapcad.sdf.simplify.simplify_finished`).  Off by
         default, because this builds exactly the mesh the deferred
         :func:`~yapcad.sdf.to_solid` would have built, and yapCAD
         simplifies *finished* parts rather than intermediate ones --
@@ -147,6 +149,8 @@ def realize(target, simplify=False, **overrides):
     if "bounds" in plan:
         flat = plan["bounds"]
         kwargs["bounds"] = (tuple(flat[:3]), tuple(flat[3:]))
+    from yapcad.sdf.convert import adaptive_from_plan
+    kwargs.update(adaptive_from_plan(plan))
     kwargs.update(overrides)
     kwargs["defer"] = False
 
@@ -172,9 +176,8 @@ def realize_all(value, simplify=None, **overrides):
 
     :returns: the number of solids meshed.
     """
-    if simplify is None:
-        from yapcad.sdf.simplify import _enabled
-        simplify = _enabled()
+    # None is passed on: simplify_finished then follows YAPCAD_SDF_SIMPLIFY
+    # for uniform meshes and leaves adaptive ones alone.
     seen = set()
 
     def walk(item):

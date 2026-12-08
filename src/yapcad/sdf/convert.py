@@ -18,6 +18,8 @@ import warnings
 
 from yapcad.geom3d import solid, surface
 from yapcad.sdf.contour import (
+    ADAPTIVE_LEVELS,
+    ADAPTIVE_TOLERANCE,
     dual_contour,
     manifold_defects,
     proves_empty,
@@ -101,7 +103,9 @@ MAX_RESOLUTION = 256
 def to_solid(node, resolution=64, bounds=None, padding=None, chunk=32,
              prune=True, backend=None, metadata=None, check=True,
              brep=False, cell_mm=None, refine=True,
-             refine_limit=MAX_RESOLUTION, defer=None, sampling="chunks"):
+             refine_limit=MAX_RESOLUTION, defer=None, sampling="chunks",
+             adaptive=False, levels=ADAPTIVE_LEVELS,
+             tolerance=ADAPTIVE_TOLERANCE):
     """Mesh ``node`` and return it as a yapCAD solid.
 
     :param resolution: cells across the longest axis; the dominant quality
@@ -129,6 +133,16 @@ def to_solid(node, resolution=64, bounds=None, padding=None, chunk=32,
     :param sampling: ``"chunks"`` or ``"octree"``, passed to
         :func:`~yapcad.sdf.contour.dual_contour`.  The mesh is the same
         either way; ``"octree"`` evaluates the field at fewer points.
+    :param adaptive: merge cells upward where the surface allows it, so
+        flat and gently curved regions get large triangles while thin
+        features keep the finest cell.  The finest cell is still the one
+        ``resolution`` or ``cell_mm`` sets, and refinement works as
+        before.  An adaptive part is not simplified by
+        :func:`~yapcad.sdf.simplify.simplify_finished` unless asked: the
+        adaptive mesh is the alternative to simplifying.
+    :param levels: with ``adaptive``, how many times a cell may double.
+    :param tolerance: with ``adaptive``, the error a merged cell may have,
+        as a fraction of the finest cell.
     :param backend: what evaluates the field: ``"numpy"``, ``"numba"`` or
         ``"auto"``.  ``None`` follows ``YAPCAD_SDF_BACKEND``, which is
         ``auto`` unless set; see :func:`yapcad.sdf.evaluate.mesh_backend`.
@@ -171,7 +185,9 @@ def to_solid(node, resolution=64, bounds=None, padding=None, chunk=32,
                 "solid with yapcad.sdf.realize(solid, brep=True) when you "
                 "want one, or pass brep='auto' to skip it here."
             )
-        return _deferred_solid(node, start, bounds, padding, metadata)
+        return _deferred_solid(node, start, bounds, padding, metadata,
+                               _adaptive_plan(adaptive, levels, tolerance,
+                                              start))
 
     backend = mesh_backend(node, backend)
     replayed = _replay(node, brep)
@@ -215,7 +231,8 @@ def to_solid(node, resolution=64, bounds=None, padding=None, chunk=32,
             mesh = dual_contour(body, resolution=body_cells,
                                 bounds=body_bounds, padding=padding,
                                 chunk=chunk, prune=prune, backend=backend,
-                                sampling=sampling)
+                                sampling=sampling, adaptive=adaptive,
+                                levels=levels, tolerance=tolerance)
             if len(mesh.triangles) == 0:
                 absent.append((body, body_bounds, body_cells))
                 continue
@@ -279,6 +296,9 @@ def to_solid(node, resolution=64, bounds=None, padding=None, chunk=32,
     if bounds is not None:
         meshing["bounds"] = [float(v) for v in bounds[0]] + \
                             [float(v) for v in bounds[1]]
+    plan = _adaptive_plan(adaptive, levels, tolerance, cells)
+    if plan:
+        meshing["adaptive"] = plan
     record = to_construction(node, meshing=meshing)
     result = solid(surfaces, [], record)
     if metadata:
@@ -289,7 +309,38 @@ def to_solid(node, resolution=64, bounds=None, padding=None, chunk=32,
     return result
 
 
-def _deferred_solid(node, cells, bounds, padding, metadata):
+def _adaptive_plan(adaptive, levels, tolerance, cells):
+    """The meshing record's ``adaptive`` entry, or ``None``.
+
+    In cells, like ``resolution``, so that it survives a transform:
+    ``coarsest`` is the cells across at the largest leaf allowed, and
+    ``tolerance`` a fraction of the finest cell.
+    """
+    if not adaptive:
+        return None
+    levels = int(levels)
+    if levels < 0:
+        raise SdfError("to_solid: levels must be non-negative")
+    return {"coarsest": float(cells) / float(1 << levels),
+            "tolerance": float(tolerance)}
+
+
+def adaptive_from_plan(plan):
+    """``to_solid`` keywords for a meshing record's ``adaptive`` entry."""
+    adaptive = plan.get("adaptive") if plan else None
+    if not adaptive:
+        return {}
+    ratio = float(plan["resolution"]) / float(adaptive["coarsest"])
+    levels = int(round(math.log2(ratio)))
+    if levels < 0 or abs(ratio - (1 << levels)) > 1e-9 * ratio:
+        raise SdfError(
+            f"meshing record: resolution {plan['resolution']} is not "
+            f"coarsest {adaptive['coarsest']} times a power of two")
+    return {"adaptive": True, "levels": levels,
+            "tolerance": float(adaptive["tolerance"])}
+
+
+def _deferred_solid(node, cells, bounds, padding, metadata, adaptive=None):
     """A solid that carries the field and the plan, and no triangles.
 
     The plan is recorded in cells across the longest axis rather than as a
@@ -298,6 +349,8 @@ def _deferred_solid(node, cells, bounds, padding, metadata):
     in millimetres would have changed under a scale.
     """
     meshing = {"method": DEFERRED, "resolution": int(cells)}
+    if adaptive:
+        meshing["adaptive"] = adaptive
     if padding is not None:
         meshing["padding"] = float(padding)
     if bounds is not None:
