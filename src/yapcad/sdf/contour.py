@@ -75,10 +75,13 @@ SPARSE_SAMPLING_CORNERS = 1 << 25
 #: largest leaf is 32 finest cells across.
 ADAPTIVE_LEVELS = 5
 
-#: With ``adaptive``, the default error a merged cell may have, as a
-#: fraction of the finest cell.  At a tenth, merged meshes measure about as
-#: close to the field as uniform meshes simplified at their default.
-ADAPTIVE_TOLERANCE = 0.1
+#: With ``adaptive``, the default error a triangle may have where cells
+#: merged, as a fraction of the finest cell: a twentieth, the simplifier's
+#: own default (:data:`yapcad.sdf.simplify.DEFAULT_TOLERANCE_CELLS`).
+#: Finished adaptive parts are simplified like uniform ones, and the
+#: simplifier cannot bring a mesh closer to the field than it starts, so
+#: this is what keeps them as close as a simplified uniform part.
+ADAPTIVE_TOLERANCE = 0.05
 
 
 # For an edge along axis ``a``, the four cells sharing it, in counter-

@@ -224,7 +224,7 @@ bounds instead of the uniform cell.
 
 ## 5. Integration
 
-- `dual_contour(node, ..., adaptive=False, levels=5, tolerance=0.1,
+- `dual_contour(node, ..., adaptive=False, levels=5, tolerance=0.05,
   balance=True)`, and `to_solid` with the same `adaptive`, `levels` and
   `tolerance`. `resolution` or `cell_mm` sets the finest cell, as it does
   today; `levels` is how many times a cell may double (the largest leaf is
@@ -235,8 +235,8 @@ bounds instead of the uniform cell.
   `adaptiveDepth` that `SDF-DESIGN.md` §8.2 used to reserve (§7, decision 5).
 - The refine-on-failure loop in `to_solid` applies unchanged: the adaptive
   mesh finds what the uniform mesh at `cell_min` finds, no more.
-- `simplify_finished` stays available, but it does not run by default on
-  adaptive output (§7, decision 4).
+- `simplify_finished` runs on finished adaptive parts as on uniform ones
+  (§7, decision 4, revised after stage C).
 - Backends: corner sampling becomes a gather over integer keys per level,
   evaluated in one call per level, so numpy, numba and wgpu all apply
   unchanged. The gradient samples `_edge_normals` takes at each crossing
@@ -396,12 +396,12 @@ the gear in 19 s instead of 48, the block in 0.9 s instead of 5.1. The
 gear's worst error rises from 0.39 to 0.51 cells, at its sharp edges,
 where the uniform mesh had 0.46.
 
-*Default tolerance.* 0.1 stays the default for adaptive meshing alone: its
-worst error, a tenth of a cell, is inside dual contouring's own along
-sharp edges. Adaptive then simplified should start at 0.05, the
-simplifier's own tolerance, since the simplifier cannot bring a mesh
-closer to the field than it starts. Whether adaptive output is simplified
-by default, which decision 4 rules out, is for the owner.
+*Default tolerance: 0.05.* Finished adaptive parts are now simplified by
+default (§7, decision 4, revised), and the simplifier cannot bring a mesh
+closer to the field than it starts, so the adaptive step defaults to the
+simplifier's own tolerance, a twentieth of a cell. That is the "adaptive
+0.05 + simplify" column above: the simplifier's count or better, at its
+error, for up to five times less work.
 
 **D. Default.** Adaptive stays opt-in for now (§7, decision 1). Switching
 `to_solid` to adaptive is a separate decision, made once C shows equal or
@@ -427,16 +427,18 @@ simplifier's.
    parameters give the same mesh, byte for byte, as uniform meshes do.
    Balancing and every other pass run in key order, never in an order that
    depends on evaluation or thread scheduling.
-4. **Simplifier: off by default on adaptive output.** Adaptive meshing is
-   meant to be a single-pass alternative to uniform meshing plus
-   `simplify_finished`, with a competitive triangle count. So
-   `simplify_finished` does not run by default when `adaptive=True`; it stays
-   available on request. Stage C's measurement is the acceptance test for
-   this goal (within about 1.5 times the simplified count, at equal or better
-   chordal error), not a gate on the default. *Measured (stage C):*
-   adaptive meshing alone does not meet this on flat, feature-rich parts
-   (5 to 16 times the simplified count); adaptive then simplified does,
-   at a fraction of the cost. Revisiting this decision is open.
+4. **Simplifier: on by default on adaptive output** (revised 2026-12-07,
+   after stage C). As first settled, `simplify_finished` did not run on
+   adaptive output, which was meant to be a single-pass alternative to
+   uniform meshing plus simplification, within about 1.5 times its
+   triangle count at equal or better error. Stage C measured that
+   adaptive meshing alone does not get there on flat, feature-rich parts
+   (5 to 16 times the simplified count: an octree leaf cannot make the
+   long thin triangles edge collapse makes), while adaptive meshing then
+   simplifying reaches the simplifier's count at its error for up to five
+   times less work. So finished adaptive parts are simplified, as uniform
+   ones are, with `YAPCAD_SDF_SIMPLIFY` and `simplify=False` turning it
+   off, and the adaptive tolerance defaults to 0.05 to match.
 5. **Record format: cell bounds, in cells.** The record keeps `resolution`,
    cells across the longest axis at the finest cell, as it does today, and
    an adaptive mesh adds

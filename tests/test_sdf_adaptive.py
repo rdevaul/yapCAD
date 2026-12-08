@@ -145,9 +145,9 @@ def test_a_triangle_across_a_sharp_edge_is_not_split_for_it(monkeypatch):
     # The pocket's rims are rounded at every cell size; holding them to
     # the tolerance would only cost cells.
     node, kw, _, _ = FIXTURES["pocket"]
-    exempt = sdf.dual_contour(node, adaptive=True, **kw)
+    exempt = sdf.dual_contour(node, adaptive=True, tolerance=0.1, **kw)
     monkeypatch.setattr(contour, "_SHARP_EDGE_COSINE", -2.0)
-    held = sdf.dual_contour(node, adaptive=True, **kw)
+    held = sdf.dual_contour(node, adaptive=True, tolerance=0.1, **kw)
     assert sdf.manifold_defects(held) == CLEAN
     assert len(exempt.triangles) < len(held.triangles)
 
@@ -212,7 +212,8 @@ def test_to_solid_records_the_plan_in_cells():
     solid = sdf.to_solid(PART, resolution=64, adaptive=True,
                          backend="numpy")
     assert issolidclosed(solid)
-    assert _record(solid)["adaptive"] == {"coarsest": 2.0, "tolerance": 0.1}
+    assert _record(solid)["adaptive"] == {"coarsest": 2.0,
+                                          "tolerance": 0.05}
     uniform = sdf.to_solid(PART, resolution=64, backend="numpy")
     assert "adaptive" not in _record(uniform)
     assert volumeof(solid) == pytest.approx(volumeof(uniform), rel=5e-3)
@@ -238,16 +239,20 @@ def test_a_deferred_adaptive_solid_realizes_to_the_same_mesh():
     assert deferred[1][0][3] == eager[1][0][3]
 
 
-def test_an_adaptive_part_is_not_simplified_by_default(monkeypatch):
+def test_a_finished_adaptive_part_is_simplified_by_default(monkeypatch):
     monkeypatch.delenv("YAPCAD_SDF_SIMPLIFY", raising=False)
     solid = sdf.to_solid(PART, resolution=48, adaptive=True)
+    simplified = simplify_finished(solid)
+    assert simplified is not solid
+    assert len(simplified[1][0][3]) < len(solid[1][0][3])
+    assert _record(simplified)["adaptive"] == _record(solid)["adaptive"]
+    assert simplify_finished(solid, False) is solid
+    monkeypatch.setenv("YAPCAD_SDF_SIMPLIFY", "0")
     assert simplify_finished(solid) is solid
-    assert simplify_finished(solid, True) is not solid
+    monkeypatch.delenv("YAPCAD_SDF_SIMPLIFY")
     deferred = sdf.to_solid(PART, resolution=48, adaptive=True, defer=True)
     sdf.realize_all([deferred])
-    assert "simplify" not in _record(deferred)
-    uniform = sdf.to_solid(PART, resolution=48)
-    assert simplify_finished(uniform) is not uniform
+    assert "simplify" in _record(deferred)
 
 
 def test_a_record_that_is_not_a_power_of_two_is_refused():
@@ -263,7 +268,7 @@ def test_the_plan_survives_a_geometry_document():
     doc = geometry_to_json([solid])
     entry = next(e for e in doc["entities"] if e["type"] == "solid")
     assert entry["representations"]["mesh"]["adaptive"] == {
-        "coarsest": 6.0, "tolerance": 0.1}
+        "coarsest": 6.0, "tolerance": 0.05}
     jsonschema = pytest.importorskip("jsonschema")
     schema = json.loads((pathlib.Path(__file__).parent.parent / "docs"
                          / "schemas"
@@ -271,7 +276,8 @@ def test_the_plan_survives_a_geometry_document():
                          ).read_text())
     jsonschema.validate(json.loads(json.dumps(doc)), schema)
     back = [g for g in geometry_from_json(doc) if g and g[0] == "solid"][0]
-    assert _record(back)["adaptive"] == {"coarsest": 6.0, "tolerance": 0.1}
+    assert _record(back)["adaptive"] == {"coarsest": 6.0,
+                                         "tolerance": 0.05}
 
 
 def test_bad_arguments_are_refused():

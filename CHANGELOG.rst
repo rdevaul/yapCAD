@@ -15,7 +15,10 @@ Unreleased
   error; the results, in ``docs/sdf-adaptive-contouring.md``, show
   adaptive meshing then simplifying matches the simplifier's count at its
   error for up to 5 times less work, where adaptive alone is 5 to 16
-  times the count on flat, feature-rich parts.
+  times the count on flat, feature-rich parts.  So finished adaptive parts
+  are now simplified by default, like uniform ones, and the adaptive
+  ``tolerance`` defaults to 0.05 (a twentieth of a cell, the simplifier's
+  own) instead of 0.1.
 
 - The sparse band (#94, stage B2 of ``docs/sdf-adaptive-contouring.md``):
   octree sampling now keeps only the corners it evaluates, in bricks of

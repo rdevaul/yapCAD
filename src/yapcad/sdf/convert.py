@@ -138,12 +138,12 @@ def to_solid(node, resolution=64, bounds=None, padding=None, chunk=32,
         flat and gently curved regions get large triangles while thin
         features keep the finest cell.  The finest cell is still the one
         ``resolution`` or ``cell_mm`` sets, and refinement works as
-        before.  An adaptive part is not simplified by
-        :func:`~yapcad.sdf.simplify.simplify_finished` unless asked: the
-        adaptive mesh is the alternative to simplifying.
+        before.  A finished adaptive part is simplified by
+        :func:`~yapcad.sdf.simplify.simplify_finished` as a uniform one
+        is, at a fraction of the cost, since its mesh is far smaller.
     :param levels: with ``adaptive``, how many times a cell may double.
-    :param tolerance: with ``adaptive``, the error a merged cell may have,
-        as a fraction of the finest cell.
+    :param tolerance: with ``adaptive``, how far a triangle may stray from
+        the surface where cells merged, as a fraction of the finest cell.
     :param backend: what evaluates the field: ``"numpy"``, ``"numba"`` or
         ``"auto"``.  ``None`` follows ``YAPCAD_SDF_BACKEND``, which is
         ``auto`` unless set; see :func:`yapcad.sdf.evaluate.mesh_backend`.
