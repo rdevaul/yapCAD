@@ -49,6 +49,8 @@ from yapcad.sdf.evaluate import (
     gradient,
     thread_count,
 )
+from yapcad.sdf.lattice import (BrickIndex, DenseLattice, edge_crossings,
+                                grow)
 from yapcad.sdf.node import INF, SdfError, bounds_is_empty
 
 #: The result of :func:`dual_contour`.
@@ -60,6 +62,14 @@ Mesh = namedtuple("Mesh", ("vertices", "normals", "triangles"))
 #: Eigenvalues below this fraction of a cell's largest are treated as
 #: unconstrained directions in the QEF solve (Ju et al.'s truncation).
 QEF_TRUNCATION = 1e-2
+
+#: With ``sampling="auto"``, lattices of more corners than this are sampled
+#: by octree, into a sparse lattice; smaller ones in chunks, into a dense
+#: one.  The mesh is the same either way.  A dense lattice costs about 12
+#: bytes a corner while it is in use, so this is about 400 MB; below it,
+#: chunks are as fast or faster with the compiled backend, and the band of
+#: a small lattice is a large part of it anyway.
+SPARSE_SAMPLING_CORNERS = 1 << 25
 
 #: With ``adaptive``, the default number of times a cell may double, so the
 #: largest leaf is 32 finest cells across.
@@ -209,34 +219,21 @@ def sample_corners(node, origin, spacing, counts, chunk=32, prune=True,
     return values
 
 
-def _edge_crossings(values, axis):
-    """Boolean array of sign-changing edges along ``axis``.
-
-    ``f < 0`` is inside; a sample of exactly zero counts as outside, which
-    keeps the inside test consistent and avoids double-counting a corner the
-    surface passes exactly through.
-    """
-    inside = values < 0.0
-    lower = [slice(None)] * 3
-    upper = [slice(None)] * 3
-    lower[axis] = slice(0, -1)
-    upper[axis] = slice(1, None)
-    return inside[tuple(lower)] != inside[tuple(upper)]
+#: Sign-changing edges of a dense lattice (kept here for its callers).
+_edge_crossings = edge_crossings
 
 
-def _crossing_points(values, axis, idx, origin, spacing):
+def _crossing_points(lattice, axis, idx, origin, spacing):
     """Linear-interpolated surface crossings on the given edges.
 
     Along one cell of an exact distance field the function is very nearly
     linear, so plain interpolation is accurate and — unlike a bisection loop
     with a tolerance — exactly reproducible.
     """
-    lower = [slice(None)] * 3
-    upper = [slice(None)] * 3
-    lower[axis] = slice(0, -1)
-    upper[axis] = slice(1, None)
-    f0 = values[tuple(lower)][idx]
-    f1 = values[tuple(upper)][idx]
+    f0 = lattice.at(*idx)
+    upper = list(idx)
+    upper[axis] = upper[axis] + 1
+    f1 = lattice.at(*upper)
 
     denom = f0 - f1
     # A sign change guarantees f0 != f1, but guard the division anyway so a
@@ -372,14 +369,16 @@ def _component_table():
 _COMPONENT, _COMPONENT_COUNT = _component_table()
 
 
-def _cell_configs(values, cells):
+def _cell_configs(lattice, cells):
     """Sign configuration (bit per corner, set when inside) of each cell."""
     ci, cj, ck = cells
+    bits = np.arange(8)
+    inside = lattice.at(ci[None, :] + (bits & 1)[:, None],
+                        cj[None, :] + ((bits >> 1) & 1)[:, None],
+                        ck[None, :] + ((bits >> 2) & 1)[:, None]) < 0.0
     config = np.zeros(ci.size, dtype=np.int64)
     for c in range(8):
-        dx, dy, dz = c & 1, (c >> 1) & 1, (c >> 2) & 1
-        config |= (values[ci + dx, cj + dy, ck + dz] < 0.0).astype(
-            np.int64) << c
+        config |= inside[c].astype(np.int64) << c
     return config
 
 
@@ -474,7 +473,7 @@ def _adaptive_counts(counts, levels):
 
 def dual_contour(node, resolution=64, bounds=None, padding=None,
                  chunk=32, prune=True, backend=DEFAULT_BACKEND,
-                 cell_mm=None, sampling="chunks", adaptive=False,
+                 cell_mm=None, sampling="auto", adaptive=False,
                  levels=ADAPTIVE_LEVELS, tolerance=ADAPTIVE_TOLERANCE,
                  balance=True):
     """Mesh the surface of ``node`` by dual contouring.
@@ -489,11 +488,16 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
     :param cell_mm: the cell size to mesh at, in model units, instead of
         deriving one from ``resolution``.
     :param sampling: how the corner lattice is filled.  ``"chunks"`` samples
-        every corner of each ``chunk``-sized block the surface may reach.
-        ``"octree"`` subdivides further and samples only corners within
-        about a cell of the surface (:mod:`yapcad.sdf.octree`); the mesh is
-        identical, with fewer field evaluations.  ``prune=False`` samples
-        every corner either way.
+        every corner of each ``chunk``-sized block the surface may reach,
+        into a dense lattice.  ``"octree"`` subdivides further and samples
+        only corners within about a cell of the surface
+        (:mod:`yapcad.sdf.octree`), and keeps only those
+        (:class:`yapcad.sdf.lattice.SparseLattice`), so memory follows the
+        surface rather than the bounding box.  ``"auto"``, the default, is
+        ``"octree"`` for a lattice of more than
+        :data:`SPARSE_SAMPLING_CORNERS` corners and ``"chunks"`` otherwise.
+        The mesh is identical, byte for byte, whichever is used.
+        ``prune=False`` samples every corner, densely, either way.
     :param adaptive: merge cells upward after sampling, where the merge
         keeps the surface's topology and stays within ``tolerance``
         (:func:`yapcad.sdf.octree.merge_cells`).  The finest cell is still
@@ -524,34 +528,48 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
         if not (math.isfinite(tolerance) and tolerance >= 0.0):
             raise SdfError(
                 "dual_contour: tolerance must be non-negative and finite")
-    if sampling not in ("chunks", "octree"):
+    if sampling not in ("auto", "chunks", "octree"):
         raise SdfError(
-            f"dual_contour: sampling must be 'chunks' or 'octree', "
+            f"dual_contour: sampling must be 'auto', 'chunks' or 'octree', "
             f"got {sampling!r}")
     origin, spacing, counts = _resolve_region(node, bounds, resolution,
                                               padding, cell_mm)
     if adaptive:
         counts, levels = _adaptive_counts(counts, levels)
+    if sampling == "auto":
+        corners = math.prod(int(c) + 1 for c in counts)
+        sampling = "octree" if corners > SPARSE_SAMPLING_CORNERS else "chunks"
     if prune and sampling == "octree":
-        from yapcad.sdf.octree import sample_corners_octree
-        values = sample_corners_octree(node, origin, spacing, counts,
-                                       backend=backend).values
+        from yapcad.sdf.octree import sample_band
+        lattice = sample_band(node, origin, spacing, counts, backend=backend)
     else:
-        values = sample_corners(node, origin, spacing, counts, chunk=chunk,
-                                prune=prune, backend=backend)
+        lattice = DenseLattice(sample_corners(
+            node, origin, spacing, counts, chunk=chunk, prune=prune,
+            backend=backend))
 
-    crossings = [_edge_crossings(values, axis) for axis in range(3)]
-    edge_idx = [np.nonzero(crossings[axis]) for axis in range(3)]
+    edge_idx = [lattice.crossings(axis) for axis in range(3)]
 
-    # Which cells the surface passes through.
-    active = np.zeros(counts, dtype=bool)
+    # Which cells the surface passes through, held in bricks so that
+    # nothing the size of the cell lattice is allocated, and numbered in
+    # the C order of the cell lattice.
+    cell_slots = BrickIndex(counts)
+    flagged = np.zeros(0, dtype=bool)
     for axis in range(3):
         for offset in _QUAD_CELL_OFFSETS[axis]:
             ci, cj, ck, ok = _incident_cells(edge_idx[axis], offset, counts)
-            active[ci[ok], cj[ok], ck[ok]] = True
-
-    active_idx = np.nonzero(active)
-    n_active = int(active_idx[0].size)
+            slot = cell_slots.slots(ci[ok], cj[ok], ck[ok],
+                                    allocate=True)
+            flagged = grow(flagged, len(cell_slots), False)
+            flagged[slot] = True
+    flagged = np.flatnonzero(flagged)
+    _, cy, cz = (int(c) for c in counts)
+    where = cell_slots.points(flagged)
+    order = np.argsort((where[0] * cy + where[1]) * cz + where[2])
+    active_idx = tuple(w[order] for w in where)
+    n_active = int(order.size)
+    # The rank, in that order, of the active cell in each slot.
+    cell_rank = np.full(len(cell_slots), -1, dtype=np.int64)
+    cell_rank[flagged[order]] = np.arange(n_active, dtype=np.int64)
     if n_active == 0:
         empty = np.zeros((0, 3), dtype=float)
         return Mesh(empty, empty, np.zeros((0, 3), dtype=np.int64))
@@ -559,24 +577,20 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
     # C-order of the mask, then component order within a cell, so vertex
     # numbering is reproducible.  A cell holds one vertex per surface
     # component; almost every cell has exactly one.
-    config = _cell_configs(values, active_idx)
+    config = _cell_configs(lattice, active_idx)
     components = _COMPONENT_COUNT[config]
     first_vertex = np.concatenate([[0], np.cumsum(components)[:-1]])
     n_vertices = int(components.sum())
     cell_of_vertex = np.repeat(np.arange(n_active), components)
-    cell_index = np.full(counts, -1, dtype=np.int64)
-    cell_index[active_idx] = np.arange(n_active, dtype=np.int64)
-    cell_config = np.zeros(counts, dtype=np.int64)
-    cell_config[active_idx] = config
-    cell_first = np.zeros(counts, dtype=np.int64)
-    cell_first[active_idx] = first_vertex
 
     def vertex_of(ci, cj, ck, axis, offset):
         """The vertex, in cells (ci, cj, ck), of the component containing
-        the grid edge they reach at ``offset``."""
+        the grid edge they reach at ``offset``.  Every cell asked about is
+        active: it is incident to a crossing edge."""
+        cell = cell_rank[cell_slots.slots(ci, cj, ck)]
         local = _local_edge(axis, offset)
-        comp = _COMPONENT[cell_config[ci, cj, ck], local]
-        return cell_first[ci, cj, ck] + comp
+        comp = _COMPONENT[config[cell], local]
+        return first_vertex[cell] + comp
 
     ata = np.zeros((n_vertices, 9), dtype=float)
     atb = np.zeros((n_vertices, 3), dtype=float)
@@ -597,7 +611,7 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
         if idx[0].size == 0:
             crossing_points.append(None)
             continue
-        pts = _crossing_points(values, axis, idx, origin, spacing)
+        pts = _crossing_points(lattice, axis, idx, origin, spacing)
         nrm = _edge_normals(node, pts, axis, eps, backend)
         crossing_points.append(pts)
 
@@ -644,7 +658,7 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
     vertices = np.clip(vertices, cell_lo, cell_lo + spacing)
 
     if not adaptive:
-        triangles = _emit_triangles(values, edge_idx, vertex_of, counts,
+        triangles = _emit_triangles(lattice, edge_idx, vertex_of, counts,
                                     vertices)
         vertices, triangles, kept = _weld_coincident(
             vertices, triangles, cell_lo, centre, spacing)
@@ -656,7 +670,7 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
     from yapcad.sdf.octree import merge_cells
     cell_ijk = np.stack(active_idx, axis=1)[cell_of_vertex]
     simple = components[cell_of_vertex] == 1
-    quads = _emit_quads(values, edge_idx, vertex_of, counts)
+    quads = _emit_quads(lattice, edge_idx, vertex_of, counts)
     # A merge can still leave a defect the uniform mesh does not have --
     # most often a fan of zero-area triangles where a merged vertex lands
     # on a sharp edge its finer neighbours also lie on.  Each pass splits
@@ -665,7 +679,7 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
     cap = np.full(n_vertices, levels, dtype=np.int64)
     for _ in range(levels + 1):
         leaves = merge_cells(
-            values, origin, spacing, counts, cell_ijk, simple, vertices,
+            lattice, origin, spacing, counts, cell_ijk, simple, vertices,
             ata, atb_rel, btb_rel, mass, tally, levels=levels,
             tolerance=tolerance * spacing, balance=balance, cap=cap)
         mesh, kept = _assemble_leaves(node, leaves, quads, normal_sum, eps,
@@ -1017,7 +1031,7 @@ def _flip_degenerate(vertices, triangles, rounds=8):
 _TIE_DIRECTION = np.array([0.5773502691, 0.5773614523, 0.5773390859])
 
 
-def _emit_quads(values, edge_idx, vertex_of, counts):
+def _emit_quads(lattice, edge_idx, vertex_of, counts):
     """One quad per interior crossing edge, per axis (``None`` where an
     axis has none), wound counter-clockwise seen from outside the solid.
 
@@ -1050,16 +1064,14 @@ def _emit_quads(values, edge_idx, vertex_of, counts):
             axis=1,
         )
 
-        lower = [slice(None)] * 3
-        lower[axis] = slice(0, -1)
-        inside_first = (values[tuple(lower)][idx] < 0.0)[valid]
+        inside_first = (lattice.at(*idx) < 0.0)[valid]
         flip = ~inside_first
         quad[flip] = quad[flip][:, ::-1]
         quads.append(quad)
     return quads
 
 
-def _emit_triangles(values, edge_idx, vertex_of, counts, vertices=None):
+def _emit_triangles(lattice, edge_idx, vertex_of, counts, vertices=None):
     """One quad per interior crossing edge, split into two triangles.
 
     Given ``vertices``, each quad is split along whichever diagonal leaves
@@ -1070,7 +1082,7 @@ def _emit_triangles(values, edge_idx, vertex_of, counts, vertices=None):
     reads it (#85).
     """
     return _emit_triangles_from_quads(
-        _emit_quads(values, edge_idx, vertex_of, counts), vertices)
+        _emit_quads(lattice, edge_idx, vertex_of, counts), vertices)
 
 
 def _collapse_quads(quad):

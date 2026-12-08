@@ -5,6 +5,16 @@ Changelog
 Unreleased
 ==========
 
+- The sparse band (#94, stage B2 of ``docs/sdf-adaptive-contouring.md``):
+  octree sampling now keeps only the corners it evaluates, in bricks of
+  8x8x8 (``yapcad.sdf.lattice``), and the mesher's per-cell index arrays
+  are held the same way, so dual contouring's memory follows the surface
+  rather than the bounding box.  A sphere at resolution 512 peaks at 1.3 GB
+  instead of 5.8 GB; a small part in a large box at 2 MB instead of
+  634 MB.  ``sampling`` now defaults to ``"auto"``, which uses the band
+  for lattices of more than 2^25 corners.  Meshes are byte-identical to
+  before.
+
 - Adaptive dual contouring (#94, stage B1 of
   ``docs/sdf-adaptive-contouring.md``): ``dual_contour`` and ``to_solid``
   take ``adaptive=True``, which merges finest cells upward where the

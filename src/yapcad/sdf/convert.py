@@ -103,7 +103,7 @@ MAX_RESOLUTION = 256
 def to_solid(node, resolution=64, bounds=None, padding=None, chunk=32,
              prune=True, backend=None, metadata=None, check=True,
              brep=False, cell_mm=None, refine=True,
-             refine_limit=MAX_RESOLUTION, defer=None, sampling="chunks",
+             refine_limit=MAX_RESOLUTION, defer=None, sampling="auto",
              adaptive=False, levels=ADAPTIVE_LEVELS,
              tolerance=ADAPTIVE_TOLERANCE):
     """Mesh ``node`` and return it as a yapCAD solid.
@@ -130,9 +130,10 @@ def to_solid(node, resolution=64, bounds=None, padding=None, chunk=32,
         which is what an empty CSG result is.
     :param refine_limit: the most cells across the longest axis refinement
         will ask for.
-    :param sampling: ``"chunks"`` or ``"octree"``, passed to
+    :param sampling: ``"auto"``, ``"chunks"`` or ``"octree"``, passed to
         :func:`~yapcad.sdf.contour.dual_contour`.  The mesh is the same
-        either way; ``"octree"`` evaluates the field at fewer points.
+        whichever is used; ``"octree"`` evaluates the field at fewer points
+        and holds only those, and ``"auto"`` uses it for large lattices.
     :param adaptive: merge cells upward where the surface allows it, so
         flat and gently curved regions get large triangles while thin
         features keep the finest cell.  The finest cell is still the one
