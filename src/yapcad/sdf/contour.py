@@ -505,9 +505,14 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
         finds what the uniform one finds, with fewer triangles.
     :param levels: with ``adaptive``, how many times a cell may double:
         the largest leaf is ``2 ** levels`` finest cells across.
-    :param tolerance: with ``adaptive``, the error a merged cell may have,
-        as a fraction of the finest cell: the root-mean-square distance
-        from its vertex to the surface planes it gathers.
+    :param tolerance: with ``adaptive``, how far the mesh may stray from
+        the surface where cells merged, as a fraction of the finest cell.
+        A merge is tried when the root-mean-square distance from its vertex
+        to the surface planes it gathers is within it, and kept when no
+        triangle it touches has ``|f|`` above it anywhere across it --
+        what :func:`yapcad.sdf.simplify_mesh` calls its tolerance.  A
+        triangle across a sharp edge, which dual contouring rounds at any
+        cell size, is not held to it.
     :param balance: with ``adaptive``, refuse merges that leave a leaf more
         than one level coarser than a neighbour, which keeps triangles from
         fanning out where leaf sizes change.
@@ -673,9 +678,12 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
     quads = _emit_quads(lattice, edge_idx, vertex_of, counts)
     # A merge can still leave a defect the uniform mesh does not have --
     # most often a fan of zero-area triangles where a merged vertex lands
-    # on a sharp edge its finer neighbours also lie on.  Each pass splits
-    # the merged leaves that touch a defect back into their children and
-    # merges again, so it ends, at worst, at the uniform mesh.
+    # on a sharp edge its finer neighbours also lie on -- or a triangle
+    # that strays further from the surface than ``tolerance``: the merge
+    # test bounds each vertex's distance to its planes, not the chord a
+    # triangle cuts between vertices across a curve.  Each pass splits the
+    # merged leaves that touch either back into their children and merges
+    # again, so it ends, at worst, at the uniform mesh.
     cap = np.full(n_vertices, levels, dtype=np.int64)
     for _ in range(levels + 1):
         leaves = merge_cells(
@@ -684,7 +692,11 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
             tolerance=tolerance * spacing, balance=balance, cap=cap)
         mesh, kept = _assemble_leaves(node, leaves, quads, normal_sum, eps,
                                       backend)
-        bad = kept[_defect_vertices(mesh)]
+        bad = np.union1d(kept[_defect_vertices(mesh)],
+                         kept[_strayed_vertices(node, mesh, tolerance
+                                                * spacing, spacing,
+                                                backend,
+                                                leaves.level[kept])])
         bad = bad[leaves.level[bad] > 0]
         if bad.size == 0:
             break
@@ -732,6 +744,41 @@ def _defect_vertices(mesh):
     found.append(np.nonzero(at[inverse.ravel()] > 1)[0])
     return np.unique(np.concatenate(found)).astype(np.int64)
 
+
+
+#: With ``adaptive``, a triangle whose vertex normals spread wider than this
+#: (the cosine of 45 degrees), and whose leaves are all at most
+#: :data:`_SHARP_EDGE_LEVEL`, straddles a sharp edge.  Dual contouring
+#: rounds a sharp edge at every cell size, so such a triangle is not held to
+#: ``tolerance``: splitting its leaves to the finest cell would cost cells
+#: all along the edge (a gear's every tooth) and leave the error where the
+#: uniform mesh has it.  Spread alone does not tell an edge from a tight
+#: curve -- a large triangle on a small torus spans as wide an angle -- but
+#: a curve's chord shrinks with the leaves, so a large triangle is always
+#: held to it.
+_SHARP_EDGE_COSINE = 0.7
+_SHARP_EDGE_LEVEL = 1
+
+
+def _strayed_vertices(node, mesh, limit, spacing, backend, level):
+    """Indices of the vertices of any triangle whose ``|f|``, sampled
+    across it as :func:`yapcad.sdf.simplify_mesh` samples it, exceeds
+    ``limit``, unless it straddles a sharp edge.  ``level`` is each
+    vertex's leaf level."""
+    triangles = np.asarray(mesh.triangles)
+    if triangles.size == 0:
+        return np.zeros(0, dtype=np.int64)
+    from yapcad.sdf.simplify import _max_error
+    error = _max_error(node, np.asarray(mesh.vertices)[triangles], spacing,
+                       backend=backend)
+    n = np.asarray(mesh.normals)[triangles]
+    spread = np.minimum.reduce([np.einsum("ij,ij->i", n[:, a], n[:, b])
+                                for a, b in ((0, 1), (1, 2), (2, 0))])
+    sharp = ((spread < _SHARP_EDGE_COSINE)
+             & (np.asarray(level)[triangles].max(axis=1)
+                <= _SHARP_EDGE_LEVEL))
+    strayed = (error > limit) & ~sharp
+    return np.unique(triangles[strayed]).astype(np.int64)
 
 
 def _position_keys(vertices):

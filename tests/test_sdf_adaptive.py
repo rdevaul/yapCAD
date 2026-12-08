@@ -126,6 +126,32 @@ def test_a_tighter_tolerance_keeps_more_triangles():
     assert counts == sorted(counts) and counts[0] < counts[-1]
 
 
+@pytest.mark.parametrize("name", ["sphere", "torus", "nested shells"])
+@pytest.mark.parametrize("tolerance", [0.05, 0.1, 0.2])
+def test_no_triangle_strays_further_than_the_tolerance(name, tolerance):
+    # Measured as simplify_mesh measures its own tolerance: |f| sampled
+    # across each triangle.  These parts have no sharp edges, so no
+    # triangle is exempt.
+    from yapcad.sdf.simplify import _max_error
+    node, kw, _, _ = FIXTURES[name]
+    _, spacing, _ = contour._resolve_region(node, None, kw["resolution"],
+                                            None)
+    mesh = sdf.dual_contour(node, adaptive=True, tolerance=tolerance, **kw)
+    error = _max_error(node, mesh.vertices[mesh.triangles], spacing)
+    assert error.max() <= tolerance * spacing
+
+
+def test_a_triangle_across_a_sharp_edge_is_not_split_for_it(monkeypatch):
+    # The pocket's rims are rounded at every cell size; holding them to
+    # the tolerance would only cost cells.
+    node, kw, _, _ = FIXTURES["pocket"]
+    exempt = sdf.dual_contour(node, adaptive=True, **kw)
+    monkeypatch.setattr(contour, "_SHARP_EDGE_COSINE", -2.0)
+    held = sdf.dual_contour(node, adaptive=True, **kw)
+    assert sdf.manifold_defects(held) == CLEAN
+    assert len(exempt.triangles) < len(held.triangles)
+
+
 def test_balance_keeps_neighbouring_leaves_within_a_level(monkeypatch):
     node, kw, _, _ = FIXTURES["engraved plate"]
     seen = {}

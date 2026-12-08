@@ -5,6 +5,18 @@ Changelog
 Unreleased
 ==========
 
+- Stage C of adaptive dual contouring (#94): ``tolerance`` now bounds the
+  error of the triangles, measured as ``simplify_mesh`` measures its own
+  (``|f|`` sampled across each triangle), and not only of the vertices:
+  leaves whose triangles stray further are split.  At the default 0.1 the
+  sphere's worst error falls from 0.18 cells to 0.085.  Triangles across a
+  sharp edge, which dual contouring rounds at any cell size, are exempt.
+  ``tools/bench_adaptive_contouring.py`` measures triangle count against
+  error; the results, in ``docs/sdf-adaptive-contouring.md``, show
+  adaptive meshing then simplifying matches the simplifier's count at its
+  error for up to 5 times less work, where adaptive alone is 5 to 16
+  times the count on flat, feature-rich parts.
+
 - The sparse band (#94, stage B2 of ``docs/sdf-adaptive-contouring.md``):
   octree sampling now keeps only the corners it evaluates, in bricks of
   8x8x8 (``yapcad.sdf.lattice``), and the mesher's per-cell index arrays

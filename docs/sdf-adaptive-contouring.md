@@ -1,9 +1,10 @@
 # Adaptive dual contouring: implementation design
 
-Status: stages A (octree sampling) and B (merging and meshing mixed-size
-leaves, `adaptive=True`, over a sparse band) are implemented in
+Status: stages A (octree sampling), B (merging and meshing mixed-size
+leaves, `adaptive=True`, over a sparse band) and C (the tolerance,
+measured and made a bound on triangle error) are implemented in
 `yapcad/sdf/octree.py`, `lattice.py` and `contour.py`; adaptive output is
-opt-in. Stages C and D remain (#94). §3 builds the tree bottom-up (§7,
+opt-in. Stage D, and decision 4 in the light of C, remain (#94). §3 builds the tree bottom-up (§7,
 decision 6).
 
 `sdf-meshing-and-simplifier-performance.md` ("Fix two") makes the case for
@@ -343,12 +344,64 @@ and within a stated volume tolerance of the exact value (or of the uniform
 mesh's, where there is no closed form). The gyroid slab is meshed at
 resolution 90: at 60 the uniform mesh itself is open.
 
-**C. The tolerance knob (R4), measured.**
-*Measured:* triangle count against chordal error, compared with uniform
-plus `simplify_finished` on the plate, the miter gear and the rover
-cradle. B1's table is a first look; C should also decide whether 0.1 is
-the right default, and whether to narrow the worst-case deviation, which
-comes from fans along sharp edges where leaf sizes change.
+**C. The tolerance knob (R4), measured (built).** Measured with
+`tools/bench_adaptive_contouring.py` on the plate, the miter gear and the
+yapRover cradle's gussets (the cradle itself is not in this repository;
+its 2 mm remnant is in `tests/test_sdf_refine.py`), and B1's three curved
+and mixed parts. Each cell gives triangles, time and error: `|f|`,
+sampled uniformly by area, at the 99th percentile and the worst, in
+finest cells. "Simplify" is `simplify_mesh` at `simplify_finished`'s
+default, a twentieth of the cell; its time includes the meshing it starts
+from. numba, one run at a time.
+
+| part | uniform + simplify | adaptive 0.1 | adaptive 0.05 + simplify | adaptive 0.1 + simplify |
+|---|---|---|---|---|
+| engraved plate, cell 0.1 | 298 · 11.1 s · 0.000 / 0.00 | 2,360 · 1.9 s · 0.000 / 0.00 | 300 · 2.1 s · 0.000 / 0.00 | 300 · 2.1 s · 0.000 / 0.00 |
+| miter gear, z24 | 4,582 · 48.1 s · 0.049 / 0.39 | 26,114 · 2.8 s · 0.099 / 0.49 | 3,940 · 18.9 s · 0.049 / 0.51 | 4,580 · 12.8 s · 0.067 / 0.52 |
+| cradle gussets, cell 0.5 | 44 · 0.52 s · 0 / 0 | 696 · 0.10 s · 0 / 0 | 24 · 0.24 s · 0 / 0 | 24 · 0.24 s · 0 / 0 |
+| block with bore, res 128 | 2,752 · 5.1 s · 0.042 / 0.05 | 3,174 · 0.45 s · 0.046 / 0.10 | 2,402 · 0.94 s · 0.040 / 0.06 | 1,942 · 0.83 s · 0.047 / 0.10 |
+| sphere r 6, res 64 | 4,590 · 1.2 s · 0.047 / 0.05 | 3,690 · 0.14 s · 0.071 / 0.08 | 3,954 · 0.50 s · 0.048 / 0.05 | 2,964 · 0.26 s · 0.071 / 0.08 |
+| torus 8, 2, res 64 | 3,894 · 0.75 s · 0.046 / 0.05 | 6,528 · 0.10 s · 0.063 / 0.10 | 3,894 · 0.71 s · 0.046 / 0.05 | 3,904 · 0.49 s · 0.063 / 0.10 |
+
+*The worst case, narrowed.* B1's error test bounds how far each merged
+vertex sits from the planes it gathers, not the chord a triangle cuts
+between vertices across a curve, so at a tolerance of 0.1 the sphere's
+worst error was 0.18 cells. The defect loop now also splits the leaves of
+any triangle whose `|f|`, sampled across it as the simplifier samples it,
+exceeds the tolerance. So `tolerance` means what the simplifier's
+tolerance means, and the worst error is within it: 0.085 on the sphere,
+0.097 on the torus. Triangles across a sharp edge are exempt, when their
+vertex normals spread wider than 45 degrees and their leaves are at most
+one level up: dual contouring rounds a sharp edge at every cell size (the
+uniform gear strays 0.46 cells along its teeth), and holding those to the
+tolerance cost the gear 37,476 triangles for no gain in error. The level
+condition keeps a tight curve from passing for an edge; without it a
+large triangle on the torus at 0.2 strayed 0.36 cells.
+
+*The count.* Adaptive meshing alone meets decision 4's 1.5-times target
+on smooth parts (the sphere comes in under the simplifier, the block at
+1.15 times, the torus at 1.7) but not on parts with flat faces and many
+features: the plate at 7.9 times, the cradle's gussets at 16, the gear
+at 5.7. The octree is the limit, not the tolerance -- the plate's count
+does not move between 0.05 and 0.4, nor with `levels` raised or balance
+off (1,668). An octree leaf cannot make the long, thin triangles that
+edge collapse lays along a 0.4 mm stroke wall, or along a tooth.
+
+*Adaptive, then simplified.* Simplifying the adaptive mesh, ten to fifty
+times smaller than the uniform one, reaches the simplifier's count or
+better on every part, at its error (the 99th percentiles match at 0.05),
+and costs up to 5 times less than meshing uniformly and simplifying (the
+torus about the same):
+the gear in 19 s instead of 48, the block in 0.9 s instead of 5.1. The
+gear's worst error rises from 0.39 to 0.51 cells, at its sharp edges,
+where the uniform mesh had 0.46.
+
+*Default tolerance.* 0.1 stays the default for adaptive meshing alone: its
+worst error, a tenth of a cell, is inside dual contouring's own along
+sharp edges. Adaptive then simplified should start at 0.05, the
+simplifier's own tolerance, since the simplifier cannot bring a mesh
+closer to the field than it starts. Whether adaptive output is simplified
+by default, which decision 4 rules out, is for the owner.
 
 **D. Default.** Adaptive stays opt-in for now (§7, decision 1). Switching
 `to_solid` to adaptive is a separate decision, made once C shows equal or
@@ -380,7 +433,10 @@ simplifier's.
    `simplify_finished` does not run by default when `adaptive=True`; it stays
    available on request. Stage C's measurement is the acceptance test for
    this goal (within about 1.5 times the simplified count, at equal or better
-   chordal error), not a gate on the default.
+   chordal error), not a gate on the default. *Measured (stage C):*
+   adaptive meshing alone does not meet this on flat, feature-rich parts
+   (5 to 16 times the simplified count); adaptive then simplified does,
+   at a fraction of the cost. Revisiting this decision is open.
 5. **Record format: cell bounds, in cells.** The record keeps `resolution`,
    cells across the longest axis at the finest cell, as it does today, and
    an adaptive mesh adds
