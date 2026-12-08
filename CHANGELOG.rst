@@ -5,6 +5,25 @@ Changelog
 Unreleased
 ==========
 
+- The SDF mesher menagerie, ``tools/sdf_menagerie``: 73 SDF parts built to
+  find where meshing breaks:
+
+  - fractals made by subtraction and by union (Menger sponges, Sierpinski
+    tetrahedra, sphereflakes, Cantor dust);
+  - thin walls and branching tubes;
+  - tangencies and coincident faces;
+  - tiny features on large parts;
+  - fields that are not distances;
+  - real parts.
+
+  Each is meshed uniformly, adaptively, and adaptively then simplified, and
+  checked for manifold defects (including pinched vertices), for topology
+  against a known answer, for ``|f|`` and for lost features.
+  ``python tools/sdf_menagerie`` writes a report with a thumbnail of every
+  mesh and an interactive viewer. It isn't a routine test, so it doesn't
+  run in CI. The first run's findings are in
+  ``docs/sdf-adaptive-contouring.md`` section 8.
+
 - Stage C of adaptive dual contouring (#94): ``tolerance`` now bounds the
   error of the triangles, measured as ``simplify_mesh`` measures its own
   (``|f|`` sampled across each triangle), and not only of the vertices:

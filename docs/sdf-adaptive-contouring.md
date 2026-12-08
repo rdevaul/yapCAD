@@ -459,6 +459,115 @@ simplifier's.
    leaf that touch none of its edges. The cost is that sampling is not
    reduced below stage A's band.
 
+## 8. The menagerie (2026-12-08)
+
+The six parts in stage C showed triangle counts and error, but not where
+meshing breaks. `tools/sdf_menagerie` (see its README) is a set of 73 SDF
+cases built to find that:
+
+- fractals made by subtraction and by union;
+- thin walls and tubes;
+- tangencies and coincident faces;
+- tiny features on large parts;
+- fields that are not distances;
+- real parts.
+
+Each case is meshed uniformly, adaptively, and adaptively then simplified.
+Each mesh is checked for manifold defects and for its topology against a
+known answer, where one exists. A case's answer is counted exactly from
+cubes for the Menger sponges, worked out by hand for Sierpinski tetrahedra,
+sphere lattices, Cantor dust and other cases, and taken from a finer
+reference mesh otherwise. Each mesh is also measured for `|f|`, and for
+coverage: how far the true surface lies from the mesh, which catches lost
+features. Both sampling paths are checked for byte-identical output.
+
+The run writes a report with a thumbnail of every mesh and an interactive
+viewer. It isn't a routine test: run it when the mesher changes, and
+compare against a baseline with `--baseline`.
+
+**First run, quick tier** (68 instances; 5 more run only in the full tier):
+37 pass, 24 warn, 7 fail.
+
+- **Identity holds everywhere.** Chunk and octree sampling gave
+  byte-identical meshes in all 68 uniform checks and all 60 adaptive
+  checks. The quick tier re-runs adaptive meshing for this check only when
+  it took under 30 s.
+- **Adaptive meshing never lost what the uniform mesh got right:**
+  - no case has defects in the adaptive mesh that the uniform mesh lacks;
+  - every Menger sponge and carpet keeps its exact genus (1409 for level 3);
+  - every hand-counted genus matches where the uniform mesh does;
+  - coverage is no worse.
+
+  The two exceptions are both point contacts, where any manifold answer
+  is acceptable:
+  - **spheres-tangent:** the uniform mesh joins the two spheres; the
+    adaptive mesh keeps them apart.
+  - **sierpinski-touching-3:** the adaptive mesh has 401 pinched vertices
+    where the uniform mesh has 44.
+- **Triangles:** adaptive then simplified gives 17 times fewer triangles
+  than uniform at the median. Across the whole set, 12.9 M fell to 2.3 M.
+- **Time:** adaptive meshing takes 2.4 times as long as uniform at the
+  median, and up to 5.5 times (menger-union-2: 102 s against 18 s).
+
+**Findings.** None of these is specific to adaptive meshing. All but the
+last two show up in the uniform mesher too, which the stage C bench never
+exposed.
+
+1. **Coincident vertices survive `_weld_coincident`.** Two surface
+   components of one cell that pinch at a point can't be merged, so each
+   vertex is nudged towards its own mass point. When the two mass points
+   coincide, or a vertex already sits on its mass point, the nudge is zero
+   and the pair stays coincident:
+   - swiss-cheese-ball: 18 pairs;
+   - star-pyramid: 32 pairs.
+
+   The same path leaves fin-gradient with a zero-area slit (4 boundary
+   edges) where a fin meets the plate on a lattice plane.
+2. **Pinched vertices are not detected.** These are two sheets meeting at
+   a single vertex, with every edge used exactly twice, so
+   `manifold_defects` and `issolidclosed` both pass them. They appear:
+   - wherever a sharp tip thinner than a cell is sampled as a lone inside
+     corner: an "island" touching the body at a point, as on the fused
+     Sierpinski tetrahedra;
+   - at tangencies and near-contacts;
+   - once on the smooth tree.
+
+   The menagerie counts them, from the fans of faces round each vertex,
+   and draws them in red. `manifold_defects` should probably count them
+   too.
+3. **Zero-area triangles from splitting quads.** When three of a quad's
+   four vertices are collinear, the split can produce a triangle with
+   exactly zero area:
+   - capsule-tree: 1;
+   - smooth-tree: 1;
+   - thin-bridge: 32.
+
+   Choosing the other diagonal would avoid it.
+4. **Islands.** A needle tip thinner than a cell meshes as a separate
+   closed surface enclosing less than a cell cubed: 4 on each fused
+   Sierpinski tetrahedron, 64 on the herringbone twist. These are counted
+   apart from the topology.
+5. **The stage C chordal check dominates adaptive time on expensive
+   fields.** On menger-3 at resolution 64, `_strayed_vertices` takes 32
+   of the 40 s, because it samples every triangle on every unmerge round.
+   The drilled block (bores crossing on three grids) didn't finish within
+   30 minutes, so it and the other slowest instances run only in the full
+   tier.
+
+   Checking only triangles whose leaves merged would skip the
+   finest-level triangles, which are the uniform mesher's own. Caching
+   sample values between rounds would save more.
+6. **Simplifying is the slowest stage** on large, curved, finely featured
+   meshes: 406 s for the thin gyroid, 449 s for menger-3, against 12 s and
+   80 s to mesh adaptively.
+
+The other warnings are dual contouring's known limits, in cases marked
+sub-cell, meaning built to have features smaller than a cell somewhere:
+
+- thin walls, slots and fins vanish or tear;
+- holes narrower than a cell close;
+- sheets closer than a cell meet.
+
 ## References
 
 - T. Ju, F. Losasso, S. Schaefer, J. Warren. *Dual Contouring of Hermite
