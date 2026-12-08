@@ -331,13 +331,14 @@ simplifier's.
 1. **Default behaviour: opt-in.** `adaptive=False` stays the default.
    Stage D is a later decision, made once the opt-in mesher has a track
    record, not automatically when stage C measures well.
-2. **Knobs: keep `resolution`; nothing is deprecated.** *As built*, and to
-   agree with decision 5's record, `resolution` (or `cell_mm`) still sets
-   the finest cell, and the coarse cap is `levels`, the number of times a
-   cell may double; the record stores it as `coarsest`, `resolution`
-   divided by `2 ** levels`. The draft of this decision had `resolution`
-   set `cell_max` instead, which would change what it means and how
-   `to_solid`'s refinement reads it; this is for the owner to confirm.
+2. **Knobs: keep `resolution`; nothing is deprecated** (confirmed
+   2026-12-07). `resolution` (or `cell_mm`) sets the finest cell, as it
+   does for the uniform mesher, and the coarse cap is `levels`, the number
+   of times a cell may double; the record stores it as `coarsest`,
+   `resolution` divided by `2 ** levels`. An earlier draft had
+   `resolution` set `cell_max`; that was rejected, since it would bound
+   how finely the mesher can resolve detail rather than how coarsely it
+   may merge, and would change how `to_solid`'s refinement reads it.
 3. **Determinism: required.** For a given backend, the same node and
    parameters give the same mesh, byte for byte, as uniform meshes do.
    Balancing and every other pass run in key order, never in an order that
