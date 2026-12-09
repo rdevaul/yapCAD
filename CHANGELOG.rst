@@ -5,6 +5,17 @@ Changelog
 Unreleased
 ==========
 
+- ``manifold_defects`` now also counts **pinched** vertices: two sheets of
+  the surface meeting at a single vertex, where every edge is used twice,
+  so no edge count saw them.  The result dict gains a ``"pinched"`` key.
+  Dual contouring now parts them itself: each fan of faces round a
+  pinched vertex gets its own vertex, moved a thousandth of a cell into
+  its own material, against the fan's outward normal.  That is far inside
+  the mesher's own error, and far enough apart to survive float32.  The
+  SDF mesher menagerie found pinches at needle tips thinner than a cell
+  (sampled as a lone corner and welded to the body at one vertex), at
+  tangencies, and where small spheres graze a larger one.
+
 - Dual contouring removes zero-area triangles that flipping can't: three
   collinear vertices, where flipping the long edge would duplicate an edge
   that already exists.  The middle vertex is merged into the nearer end
