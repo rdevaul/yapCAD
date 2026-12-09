@@ -173,6 +173,49 @@ def test_strokes_thinner_than_a_few_cells_mesh_without_coincident_vertices():
         }, resolution
 
 
+def _capsule_tree(depth=5, length=10.0, radius=1.4):
+    """Capsules branching three ways at each tip, each 0.66 the size of
+    its parent: the SDF menagerie's capsule tree."""
+    import math
+    golden = math.radians(137.5)
+    caps = []
+
+    def grow(base, direction, length, radius, level):
+        tip = base + direction * length
+        caps.append(sdf.capsule(tuple(base), tuple(tip), radius))
+        if level == depth:
+            return
+        helper = np.array([1.0, 0.0, 0.0])
+        if abs(np.dot(helper, direction)) > 0.9:
+            helper = np.array([0.0, 1.0, 0.0])
+        u = np.cross(direction, helper)
+        u /= np.linalg.norm(u)
+        w = np.cross(direction, u)
+        tilt = math.radians(35.0)
+        for b in range(3):
+            phi = 2 * math.pi * b / 3 + golden * level
+            d = (math.cos(tilt) * direction
+                 + math.sin(tilt) * (math.cos(phi) * u + math.sin(phi) * w))
+            grow(tip, d / np.linalg.norm(d), length * 0.66, radius * 0.66,
+                 level + 1)
+
+    grow(np.array([0.0, 0.0, -length]), np.array([0.0, 0.0, 1.0]), length,
+         radius, 0)
+    return sdf.union(*caps)
+
+
+def test_a_collinear_triangle_whose_flip_is_blocked_is_collapsed():
+    # Three collinear vertices, where flipping the long edge would
+    # duplicate an edge that already exists: the flip pass left these (3 at
+    # resolution 80).  The middle vertex is merged into the nearer end of
+    # the long edge instead.
+    mesh = sdf.dual_contour(_capsule_tree(), resolution=80)
+    assert not any(sdf.manifold_defects(mesh).values())
+    V, F = np.asarray(mesh.vertices), np.asarray(mesh.triangles)
+    # No vertex is left without a triangle.
+    assert len(np.unique(F)) == len(V)
+
+
 def _star_pyramid():
     """A 12-point star coned to a point: its ridges are sharp enough that
     two components of one cell pinch at a cell corner."""

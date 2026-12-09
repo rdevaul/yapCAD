@@ -5,6 +5,15 @@ Changelog
 Unreleased
 ==========
 
+- Dual contouring removes zero-area triangles that flipping can't: three
+  collinear vertices, where flipping the long edge would duplicate an edge
+  that already exists.  The middle vertex is merged into the nearer end
+  of the long edge.  This is an edge collapse that keeps the mesh a
+  manifold and turns no triangle over.  The SDF mesher menagerie found
+  these on branching capsule trees, uniform and adaptive.  Sheets thinner
+  than a cell can still leave a few, where any collapse would fold the
+  surface.
+
 - The SDF mesher menagerie, ``tools/sdf_menagerie``: 73 SDF parts built to
   find where meshing breaks:
 
