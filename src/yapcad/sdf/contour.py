@@ -1234,12 +1234,32 @@ def _fans(triangles):
     rows = np.concatenate([corner[f1, s1], corner[f1, (s1 + 1) % 3]])
     cols = np.concatenate([np.where(same_dir, c_a2, c_b2),
                            np.where(same_dir, c_b2, c_a2)])
-    from scipy.sparse import coo_matrix
-    from scipy.sparse.csgraph import connected_components
-    graph = coo_matrix((np.ones(len(rows)), (rows, cols)),
-                       shape=(3 * T, 3 * T))
-    n_fans, fan = connected_components(graph, directed=False)
-    return fan.reshape(T, 3), n_fans
+    labels = _components(3 * T, rows, cols)
+    _, fan = np.unique(labels, return_inverse=True)
+    fan = fan.ravel()
+    return fan.reshape(T, 3), int(fan.max()) + 1 if T else 0
+
+
+def _components(n, rows, cols):
+    """A label per node of the undirected graph on ``n`` nodes with edges
+    ``rows[i] -- cols[i]``: the smallest node of its component.
+
+    Labels spread to the smaller end of every edge and then jump to their
+    own label's label, until nothing changes.  Numpy only (scipy is not a
+    dependency); the graphs here are fans, a few faces each, so it takes a
+    handful of rounds."""
+    labels = np.arange(n)
+    if len(rows) == 0:
+        return labels
+    while True:
+        low = np.minimum(labels[rows], labels[cols])
+        new = labels.copy()
+        np.minimum.at(new, rows, low)
+        np.minimum.at(new, cols, low)
+        new = new[new]
+        if np.array_equal(new, labels):
+            return labels
+        labels = new
 
 
 def _pinched(triangles):
@@ -1249,16 +1269,22 @@ def _pinched(triangles):
     F = np.asarray(triangles, dtype=np.int64)
     if F.size == 0:
         return np.zeros((0, 2), dtype=np.int64)
-    fan, _ = _fans(F)
-    pairs = np.unique(np.stack([F.ravel(), fan.ravel()], axis=1), axis=0)
+    fan, n_fans = _fans(F)
+    # One-dimensional keys: sorting rows (np.unique with an axis) cost
+    # seconds on a mesh of a million triangles.
+    key = np.unique(F.ravel() * n_fans + fan.ravel())
+    pairs = np.stack([key // n_fans, key % n_fans], axis=1)
     per_vertex = np.bincount(pairs[:, 0])
     # A vertex on a boundary or non-manifold edge has split fans too; those
     # are counted as the edge defects they are.
-    edges = np.sort(np.concatenate([F[:, [0, 1]], F[:, [1, 2]],
-                                    F[:, [2, 0]]]), axis=1)
-    uniq, counts = np.unique(edges, axis=0, return_counts=True)
+    n = int(F.max()) + 1
+    E = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+    ekey, counts = np.unique(E.min(axis=1) * n + E.max(axis=1),
+                             return_counts=True)
+    bad = ekey[counts != 2]
     on_bad = np.zeros(len(per_vertex), dtype=bool)
-    on_bad[uniq[counts != 2].ravel()] = True
+    on_bad[bad // n] = True
+    on_bad[bad % n] = True
     pinched = (per_vertex > 1) & ~on_bad
     return pairs[pinched[pairs[:, 0]]]
 
