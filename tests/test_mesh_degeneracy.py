@@ -173,6 +173,31 @@ def test_strokes_thinner_than_a_few_cells_mesh_without_coincident_vertices():
         }, resolution
 
 
+def _star_pyramid():
+    """A 12-point star coned to a point: its ridges are sharp enough that
+    two components of one cell pinch at a cell corner."""
+    import math
+    pts = []
+    for i in range(24):
+        r = 12.0 if i % 2 == 0 else 6.0
+        a = math.pi * i / 12
+        pts.append((r * math.cos(a), r * math.sin(a)))
+    return sdf.apex_extrude(sdf.polygon(pts, symmetry=12), 15.0, 0.5, 15.0)
+
+
+@pytest.mark.parametrize("adaptive", [False, True])
+@pytest.mark.parametrize("resolution", [48, 96])
+def test_a_pinch_at_a_cell_corner_leaves_no_coincident_vertices(
+        resolution, adaptive):
+    # Two components of one cell that pinch at a point cannot be merged and
+    # are moved apart instead.  Both vertices sat on a corner of the cell;
+    # clipping them back inside it after the step put both on the same
+    # inset point (the SDF menagerie's star pyramid, 8 pairs at 48).
+    mesh = sdf.dual_contour(_star_pyramid(), resolution=resolution,
+                            adaptive=adaptive)
+    assert sdf.manifold_defects(mesh)["coincident"] == 0
+
+
 def test_parts_sharing_a_face_mesh_without_an_internal_wall():
     # A union of exact distances is 0 across the shared face, which used to
     # mesh as two coincident sheets kept apart by one position quantum.
