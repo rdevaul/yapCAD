@@ -1289,7 +1289,6 @@ def _split_pinched(vertices, triangles, kept, size):
     first = np.r_[True, pairs[1:, 0] != pairs[:-1, 0]]
     target = np.where(first, pairs[:, 0],
                       len(V) + np.cumsum(~first) - 1)
-    n_new = int((~first).sum())
     lookup = {(int(v), int(f)): int(t)
               for (v, f), t in zip(pairs.tolist(), target.tolist())}
     ring = collections.defaultdict(list)
