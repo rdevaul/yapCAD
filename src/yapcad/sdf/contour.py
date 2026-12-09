@@ -708,7 +708,12 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
         undo = np.isin(leaves.leaf_of, bad)
         cap[undo] = np.minimum(cap[undo],
                                leaves.level[leaves.leaf_of[undo]] - 1)
-    return mesh
+    # Pinched vertices are parted once, on the mesh the loop settled on;
+    # unmerging does not change them.
+    vertices, triangles, source = _split_pinched(
+        mesh.vertices, mesh.triangles, np.arange(len(mesh.vertices)),
+        leaves.size[kept])
+    return Mesh(vertices, mesh.normals[source], triangles)
 
 
 def _assemble_leaves(node, leaves, quads, normal_sum, eps, backend):
@@ -725,8 +730,6 @@ def _assemble_leaves(node, leaves, quads, normal_sum, eps, backend):
         leaves.vertices, triangles, leaves.cell_lo, leaves.centre,
         leaves.size[:, None])
     triangles = _flip_degenerate(vertices, triangles)
-    vertices, triangles, kept = _split_pinched(
-        vertices, triangles, kept, leaves.size[kept])
     normals = _vertex_normals(node, vertices, leaf_normals[kept], eps,
                               backend)
     return Mesh(vertices, normals, triangles), kept
@@ -749,7 +752,8 @@ def _defect_vertices(mesh):
     _, inverse, at = np.unique(keys, axis=0, return_inverse=True,
                                return_counts=True)
     found.append(np.nonzero(at[inverse.ravel()] > 1)[0])
-    found.append(_pinched(triangles)[:, 0])
+    # Pinched vertices are not looked for: unmerging does not part them,
+    # and _split_pinched parts every one in the finished mesh.
     return np.unique(np.concatenate(found)).astype(np.int64)
 
 
@@ -1217,11 +1221,10 @@ def _fans(triangles):
     T = len(F)
     corner = np.arange(3 * T).reshape(T, 3)
     a, b = F.ravel(), F[:, [1, 2, 0]].ravel()
-    lo, hi = np.minimum(a, b), np.maximum(a, b)
-    order = np.lexsort((hi, lo))
-    same = (lo[order][1:] == lo[order][:-1]) & \
-        (hi[order][1:] == hi[order][:-1])
-    start = np.flatnonzero(np.r_[True, ~same])
+    key = np.minimum(a, b) * (int(F.max()) + 1) + np.maximum(a, b)
+    order = np.argsort(key, kind="stable")
+    k = key[order]
+    start = np.flatnonzero(np.r_[True, k[1:] != k[:-1]])
     count = np.diff(np.r_[start, len(order)])
     pair = start[count == 2]
     h1, h2 = order[pair], order[pair + 1]
@@ -1262,14 +1265,15 @@ def _components(n, rows, cols):
         labels = new
 
 
-def _pinched(triangles):
+def _pinched(triangles, fans=None):
     """``(vertex, fan)`` pairs, one per fan, of every pinched vertex: where
     two or more fans of faces meet at one vertex and every edge there is
-    used by exactly two triangles, so no edge count can see it."""
+    used by exactly two triangles, so no edge count can see it.  ``fans``
+    is :func:`_fans` of ``triangles``, if it is to hand."""
     F = np.asarray(triangles, dtype=np.int64)
     if F.size == 0:
         return np.zeros((0, 2), dtype=np.int64)
-    fan, n_fans = _fans(F)
+    fan, n_fans = _fans(F) if fans is None else fans
     # One-dimensional keys: sorting rows (np.unique with an axis) cost
     # seconds on a mesh of a million triangles.
     key = np.unique(F.ravel() * n_fans + fan.ravel())
@@ -1305,11 +1309,14 @@ def _split_pinched(vertices, triangles, kept, size):
     ``(vertices, triangles, kept)``, with ``kept`` extended so the copies
     follow their originals' per-vertex data.
     """
-    pairs = _pinched(triangles)
+    if np.asarray(triangles).size == 0:
+        return vertices, triangles, kept
+    fans = _fans(triangles)
+    pairs = _pinched(triangles, fans)
     if len(pairs) == 0:
         return vertices, triangles, kept
     F = np.asarray(triangles, dtype=np.int64).copy()
-    fan, _ = _fans(F)
+    fan = fans[0]
     V = np.asarray(vertices, dtype=float)
     # The first fan of each vertex keeps it; the rest get new vertices.
     first = np.r_[True, pairs[1:, 0] != pairs[:-1, 0]]
