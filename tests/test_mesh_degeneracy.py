@@ -170,7 +170,91 @@ def test_strokes_thinner_than_a_few_cells_mesh_without_coincident_vertices():
         mesh = sdf.dual_contour(plate, resolution=resolution)
         assert sdf.manifold_defects(mesh) == {
             "boundary": 0, "nonmanifold": 0, "coincident": 0, "degenerate": 0,
+            "pinched": 0,
         }, resolution
+
+
+def _fused_tetrahedra():
+    """Four tetrahedra at the corners of a larger one, grown so each pair
+    overlaps at the corner they share.  Their outer tips are sharper than
+    a cell, and each is sampled as a lone inside corner welded to the body
+    at a single vertex."""
+    v = 30.0 * np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1],
+                         [-1, -1, 1]], dtype=float) / (2 * np.sqrt(2))
+    parts = []
+    for corner in range(4):
+        w = 0.5 * (v + v[corner])
+        centre = w.mean(axis=0)
+        planes = []
+        for skip in range(4):
+            a, b, c = [w[t] for t in range(4) if t != skip]
+            n = np.cross(b - a, c - a)
+            n /= np.linalg.norm(n)
+            if np.dot(n, centre - a) > 0:
+                n = -n
+            planes.append(sdf.half_space(tuple(n), float(np.dot(n, a)) + 0.9))
+        lo, hi = w.min(axis=0) - 3.5, w.max(axis=0) + 3.5
+        box = sdf.translate(sdf.box(tuple(hi - lo)), tuple((hi + lo) / 2))
+        parts.append(sdf.intersect(box, *planes))
+    return sdf.union(*parts)
+
+
+@pytest.mark.parametrize("adaptive", [False, True])
+def test_sheets_meeting_at_a_vertex_are_parted(adaptive):
+    # Every edge is used twice, so no edge count saw these: 4 pinched
+    # vertices, one at each tip (the SDF menagerie's fused Sierpinski
+    # tetrahedron).
+    mesh = sdf.dual_contour(_fused_tetrahedra(), resolution=48,
+                            adaptive=adaptive)
+    assert not any(sdf.manifold_defects(mesh).values())
+    assert _fans_per_vertex(mesh.triangles).max() == 1
+    assert solid_closed_by_position(mesh)
+
+
+def _fans_per_vertex(triangles):
+    """How many fans of faces -- joined through edges at the vertex -- each
+    vertex has, counted independently of the mesher's own code."""
+    around = collections.defaultdict(list)
+    for t, tri in enumerate(np.asarray(triangles).tolist()):
+        for v in tri:
+            around[v].append(t)
+    tris = np.asarray(triangles).tolist()
+    out = np.zeros(max(around) + 1, dtype=int)
+    for v, faces in around.items():
+        parent = {f: f for f in faces}
+
+        def find(x):
+            while parent[x] != x:
+                x = parent[x]
+            return x
+        by_edge = collections.defaultdict(list)
+        for f in faces:
+            for w in tris[f]:
+                if w != v:
+                    by_edge[w].append(f)
+        for fs in by_edge.values():
+            for g in fs[1:]:
+                parent[find(g)] = find(fs[0])
+        out[v] = len({find(f) for f in faces})
+    return out
+
+
+def test_manifold_defects_counts_a_pinched_vertex():
+    # Two tetrahedra sharing one vertex and nothing else.
+    V = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1],
+                  [-1, 0, 0], [0, -1, 0], [0, 0, -1]], dtype=float)
+    F = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3],
+                  [0, 4, 5], [0, 6, 4], [0, 5, 6], [4, 6, 5]])
+    mesh = sdf.Mesh(V, np.zeros_like(V), F)
+    defects = sdf.manifold_defects(mesh)
+    assert defects["pinched"] == 1
+    assert defects["boundary"] == defects["nonmanifold"] == 0
+
+
+def solid_closed_by_position(mesh):
+    from yapcad.sdf.convert import mesh_to_surface
+    surf = mesh_to_surface(mesh)
+    return issolidclosed(solid([surf]))
 
 
 def test_parts_sharing_a_face_mesh_without_an_internal_wall():

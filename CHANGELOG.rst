@@ -5,6 +5,17 @@ Changelog
 Unreleased
 ==========
 
+- ``manifold_defects`` now also counts **pinched** vertices: two sheets of
+  the surface meeting at a single vertex, where every edge is used twice,
+  so no edge count saw them.  The result dict gains a ``"pinched"`` key.
+  Dual contouring now parts them itself: each fan of faces round a
+  pinched vertex gets its own vertex, moved a thousandth of a cell towards
+  the middle of its fan.  That is far inside the mesher's own error, and
+  far enough apart to survive float32.  The SDF mesher menagerie found
+  pinches at needle tips thinner than a cell (sampled as a lone corner
+  and welded to the body at one vertex), at tangencies, and where small
+  spheres graze a larger one.
+
 - Stage C of adaptive dual contouring (#94): ``tolerance`` now bounds the
   error of the triangles, measured as ``simplify_mesh`` measures its own
   (``|f|`` sampled across each triangle), and not only of the vertices:

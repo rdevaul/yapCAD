@@ -328,7 +328,7 @@ class TestManifoldGuard:
             mesh = sdf.dual_contour(node, resolution=24)
             assert sdf.manifold_defects(mesh) == {
                 "boundary": 0, "nonmanifold": 0, "coincident": 0,
-            "degenerate": 0,
+            "degenerate": 0, "pinched": 0,
             }
 
     def test_an_empty_mesh_is_not_a_defect(self):
@@ -338,7 +338,7 @@ class TestManifoldGuard:
         )
         assert sdf.manifold_defects(mesh) == {
             "boundary": 0, "nonmanifold": 0, "coincident": 0,
-            "degenerate": 0,
+            "degenerate": 0, "pinched": 0,
         }
 
     def test_resolution_must_be_at_least_two(self):

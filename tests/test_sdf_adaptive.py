@@ -53,14 +53,17 @@ FIXTURES = {
     "corner pinch": (sdf.union(sdf.box([4.0, 4.0, 4.0]),
                                sdf.translate(sdf.box([4.0, 4.0, 4.0]),
                                              [4.0, 4.0, 0.0])),
-                     dict(resolution=32), 128.0, 1e-6),
+                     # Not exact any more: the cubes share an edge, whose
+                     # pinched vertices are parted by a thousandth of a cell.
+                     dict(resolution=32), 128.0, 1e-4),
     "nested shells": (sdf.union(sdf.shell(sdf.sphere(8.0), 0.6),
                                 sdf.sphere(4.0)),
                       dict(resolution=64), None, 1e-2),
     "engraved plate": (_plate(), dict(cell_mm=0.1), None, 1e-3),
 }
 
-CLEAN = {"boundary": 0, "nonmanifold": 0, "coincident": 0, "degenerate": 0}
+CLEAN = {"boundary": 0, "nonmanifold": 0, "coincident": 0, "degenerate": 0,
+         "pinched": 0}
 
 
 @pytest.mark.parametrize("name", sorted(FIXTURES))

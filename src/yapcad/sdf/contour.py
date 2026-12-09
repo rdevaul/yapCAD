@@ -671,6 +671,8 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
         vertices, triangles, kept = _weld_coincident(
             vertices, triangles, cell_lo, centre, spacing)
         triangles = _flip_degenerate(vertices, triangles)
+        vertices, triangles, kept = _split_pinched(
+            vertices, triangles, kept, spacing)
         normals = _vertex_normals(node, vertices, normal_sum[kept], eps,
                                   backend)
         return Mesh(vertices, normals, triangles)
@@ -723,6 +725,8 @@ def _assemble_leaves(node, leaves, quads, normal_sum, eps, backend):
         leaves.vertices, triangles, leaves.cell_lo, leaves.centre,
         leaves.size[:, None])
     triangles = _flip_degenerate(vertices, triangles)
+    vertices, triangles, kept = _split_pinched(
+        vertices, triangles, kept, leaves.size[kept])
     normals = _vertex_normals(node, vertices, leaf_normals[kept], eps,
                               backend)
     return Mesh(vertices, normals, triangles), kept
@@ -745,6 +749,7 @@ def _defect_vertices(mesh):
     _, inverse, at = np.unique(keys, axis=0, return_inverse=True,
                                return_counts=True)
     found.append(np.nonzero(at[inverse.ravel()] > 1)[0])
+    found.append(_pinched(triangles)[:, 0])
     return np.unique(np.concatenate(found)).astype(np.int64)
 
 
@@ -1200,14 +1205,126 @@ def _emit_triangles_from_quads(quads, vertices=None):
     return np.concatenate(pieces, axis=0)
 
 
+def _fans(triangles):
+    """The fan of faces round its vertex that each corner of ``triangles``
+    belongs to: faces joined through an edge, used by exactly two of
+    them, that both share the vertex.
+
+    Returns ``(fan, n_fans)``, with ``fan`` shaped like ``triangles``.
+    A closed manifold has one fan per vertex.
+    """
+    F = np.asarray(triangles, dtype=np.int64)
+    T = len(F)
+    corner = np.arange(3 * T).reshape(T, 3)
+    a, b = F.ravel(), F[:, [1, 2, 0]].ravel()
+    lo, hi = np.minimum(a, b), np.maximum(a, b)
+    order = np.lexsort((hi, lo))
+    same = (lo[order][1:] == lo[order][:-1]) & \
+        (hi[order][1:] == hi[order][:-1])
+    start = np.flatnonzero(np.r_[True, ~same])
+    count = np.diff(np.r_[start, len(order)])
+    pair = start[count == 2]
+    h1, h2 = order[pair], order[pair + 1]
+    f1, s1 = h1 // 3, h1 % 3
+    f2, s2 = h2 // 3, h2 % 3
+    # Half-edge (t, s) runs F[t, s] -> F[t, s + 1]; the other face's may run
+    # either way, so match the corners by vertex.
+    same_dir = F[f2, s2] == F[f1, s1]
+    c_a2, c_b2 = corner[f2, s2], corner[f2, (s2 + 1) % 3]
+    rows = np.concatenate([corner[f1, s1], corner[f1, (s1 + 1) % 3]])
+    cols = np.concatenate([np.where(same_dir, c_a2, c_b2),
+                           np.where(same_dir, c_b2, c_a2)])
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    graph = coo_matrix((np.ones(len(rows)), (rows, cols)),
+                       shape=(3 * T, 3 * T))
+    n_fans, fan = connected_components(graph, directed=False)
+    return fan.reshape(T, 3), n_fans
+
+
+def _pinched(triangles):
+    """``(vertex, fan)`` pairs, one per fan, of every pinched vertex: where
+    two or more fans of faces meet at one vertex and every edge there is
+    used by exactly two triangles, so no edge count can see it."""
+    F = np.asarray(triangles, dtype=np.int64)
+    if F.size == 0:
+        return np.zeros((0, 2), dtype=np.int64)
+    fan, _ = _fans(F)
+    pairs = np.unique(np.stack([F.ravel(), fan.ravel()], axis=1), axis=0)
+    per_vertex = np.bincount(pairs[:, 0])
+    # A vertex on a boundary or non-manifold edge has split fans too; those
+    # are counted as the edge defects they are.
+    edges = np.sort(np.concatenate([F[:, [0, 1]], F[:, [1, 2]],
+                                    F[:, [2, 0]]]), axis=1)
+    uniq, counts = np.unique(edges, axis=0, return_counts=True)
+    on_bad = np.zeros(len(per_vertex), dtype=bool)
+    on_bad[uniq[counts != 2].ravel()] = True
+    pinched = (per_vertex > 1) & ~on_bad
+    return pairs[pinched[pairs[:, 0]]]
+
+
+def _split_pinched(vertices, triangles, kept, size):
+    """Give each fan of a pinched vertex its own vertex.
+
+    Two sheets of the surface that meet at one vertex -- a needle tip
+    thinner than a cell sampled as a lone corner and welded to the body, a
+    tangency -- have every edge used twice, but the vertex is not a
+    manifold point.  Each fan gets its own copy, moved a thousandth of a
+    cell (at least eight position quanta) towards the middle of its own
+    fan, so the sheets part.  That is far inside the mesher's own error,
+    and far enough apart to survive float32 at any sensible part size, as
+    one position quantum (#121) would not.
+
+    ``size`` is the cell size, a number or one per vertex.  Returns
+    ``(vertices, triangles, kept)``, with ``kept`` extended so the copies
+    follow their originals' per-vertex data.
+    """
+    pairs = _pinched(triangles)
+    if len(pairs) == 0:
+        return vertices, triangles, kept
+    F = np.asarray(triangles, dtype=np.int64).copy()
+    fan, _ = _fans(F)
+    V = np.asarray(vertices, dtype=float)
+    # The first fan of each vertex keeps it; the rest get new vertices.
+    first = np.r_[True, pairs[1:, 0] != pairs[:-1, 0]]
+    target = np.where(first, pairs[:, 0],
+                      len(V) + np.cumsum(~first) - 1)
+    n_new = int((~first).sum())
+    lookup = {(int(v), int(f)): int(t)
+              for (v, f), t in zip(pairs.tolist(), target.tolist())}
+    ring = collections.defaultdict(list)
+    hit = np.isin(F, pairs[:, 0])
+    for t, s in zip(*np.nonzero(hit)):
+        key = (int(F[t, s]), int(fan[t, s]))
+        if key in lookup:
+            ring[key].extend(F[t, [(s + 1) % 3, (s + 2) % 3]].tolist())
+            F[t, s] = lookup[key]
+    V = np.concatenate([V, V[pairs[~first, 0]]])
+    step = np.maximum(1e-3 * (np.asarray(size, dtype=float).ravel()
+                              if np.ndim(size)
+                              else np.full(len(vertices), size)),
+                      8.0 * epsilon)
+    moved = V.copy()
+    for (v, f), t in lookup.items():
+        centre = V[np.unique(ring[(v, f)])].mean(axis=0)
+        d = centre - V[v]
+        n = np.linalg.norm(d)
+        if n > 0.0:
+            moved[t] = V[v] + d * (min(step[v], 0.5 * n) / n)
+    kept = np.concatenate([kept, kept[pairs[~first, 0]]])
+    return moved, F, kept
+
+
 def manifold_defects(mesh):
     """Count the ways ``mesh`` fails to be a closed manifold.
 
     :returns: ``{"boundary": n, "nonmanifold": n, "coincident": n,
-        "degenerate": n}`` — edges used by exactly one triangle, edges used
-        by three or more, vertices sharing a position with another vertex,
-        and triangles with no meaningful normal
-        (:func:`yapcad.geometry_utils.triangle_normal`).
+        "degenerate": n, "pinched": n}`` — edges used by exactly one
+        triangle, edges used by three or more, vertices sharing a position
+        with another vertex, triangles with no meaningful normal
+        (:func:`yapcad.geometry_utils.triangle_normal`), and vertices where
+        two sheets of the surface meet at a point (every edge there used
+        twice, but the faces round the vertex in more than one fan).
 
     Dual contouring places **one** vertex per cell, so a cell that the
     surface passes through twice cannot represent both sheets and the result
@@ -1232,7 +1349,7 @@ def manifold_defects(mesh):
     triangles = np.asarray(mesh.triangles)
     if triangles.size == 0:
         return {"boundary": 0, "nonmanifold": 0, "coincident": 0,
-                "degenerate": 0}
+                "degenerate": 0, "pinched": 0}
     edges = np.concatenate([
         triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]
     ])
@@ -1248,6 +1365,7 @@ def manifold_defects(mesh):
         "coincident": int(len(mesh.vertices) - distinct),
         "degenerate": int(np.sum(
             degenerate_faces(np.asarray(mesh.vertices), triangles))),
+        "pinched": int(len(np.unique(_pinched(triangles)[:, 0]))),
     }
 
 
