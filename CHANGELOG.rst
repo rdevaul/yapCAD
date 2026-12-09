@@ -14,6 +14,15 @@ Unreleased
   than a cell can still leave a few, where any collapse would fold the
   surface.
 
+- Dual contouring no longer leaves coincident vertices where two surface
+  components of one cell pinch at a cell corner.  Such a pair can't be
+  merged, so it is moved apart.  The move clipped each vertex back into
+  its cell after stepping it, which put both vertices of a corner pair on
+  the same inset point.  Now the vertices are inset first, then stepped
+  apart along the difference of their mass points.  Found by the SDF
+  mesher menagerie: 32 pairs on a 12-point star pyramid and 18 on a
+  sphere drilled by a lattice of spheres.
+
 - Stage C of adaptive dual contouring (#94): ``tolerance`` now bounds the
   error of the triangles, measured as ``simplify_mesh`` measures its own
   (``|f|`` sampled across each triangle), and not only of the vertices:

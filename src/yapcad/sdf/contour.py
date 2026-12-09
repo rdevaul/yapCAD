@@ -969,15 +969,36 @@ def _weld_coincident(vertices, triangles, cell_lo, centre, spacing):
         s = np.asarray(stranded)
         size = spacing[s] if np.ndim(spacing) else spacing
         inset = np.minimum(4.0 * epsilon, 0.25 * size)
-        toward = centre[s] - vertices[s]
-        length = np.linalg.norm(toward, axis=1, keepdims=True)
-        step = np.where(length > 0.0,
-                        toward * (inset / np.where(length > 0.0, length, 1.0)),
-                        0.0)
-        # The step towards each vertex's own mass point separates two
-        # components of one cell; the inset separates neighbouring cells.
-        vertices[s] = np.clip(vertices[s] + step,
-                              cell_lo[s] + inset, cell_lo[s] + size - inset)
+        # The inset separates neighbouring cells; it comes first, so that
+        # clipping cannot undo the step below.  (Clipping after the step
+        # once put both vertices of a pair at a cell corner on the same
+        # inset point, leaving them coincident.)
+        lo = cell_lo[s] + inset
+        hi = cell_lo[s] + size - inset
+        inside = np.clip(vertices[s], lo, hi)
+        # Each vertex then steps away from the others of its group, along
+        # the difference of their mass points, so the members of a group
+        # move apart rather than in parallel.  A vertex whose mass point is
+        # its group's mean steps towards its own mass point instead.
+        group = inverse[s]
+        _, member = np.unique(group, return_inverse=True)
+        member = member.ravel()
+        mean = np.stack([
+            np.bincount(member, weights=centre[s][:, a])
+            / np.bincount(member) for a in range(3)], axis=1)
+        away = centre[s] - mean[member]
+        toward = centre[s] - inside
+
+        def unit(x):
+            n = np.linalg.norm(x, axis=1, keepdims=True)
+            return np.where(n > 0.0, x / np.where(n > 0.0, n, 1.0), 0.0), n
+
+        away, a_len = unit(away)
+        toward, _ = unit(toward)
+        direction = np.where(a_len > 1e-12 * size, away, toward)
+        # Half an inset keeps the vertex in its closed cell (it is an inset
+        # inside on every axis) and moves a pair a whole inset apart.
+        vertices[s] = inside + 0.5 * inset * direction
 
     kept = np.nonzero(~removed)[0]
     remap = np.full(n, -1, dtype=np.int64)
