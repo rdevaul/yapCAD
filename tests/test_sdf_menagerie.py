@@ -19,15 +19,18 @@ from pathlib import Path
 
 import pytest
 
+# Skip the whole module, before importing the menagerie: collecting it
+# builds every case, and the menagerie needs scipy, which yapCAD does not.
+if not os.environ.get("YAPCAD_MENAGERIE"):
+    pytest.skip("set YAPCAD_MENAGERIE=1 to run the menagerie",
+                allow_module_level=True)
+pytest.importorskip("scipy", reason="the menagerie needs scipy")
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from sdf_menagerie import cases, runner  # noqa: E402
 
-pytestmark = [
-    pytest.mark.menagerie,
-    pytest.mark.skipif(not os.environ.get("YAPCAD_MENAGERIE"),
-                       reason="set YAPCAD_MENAGERIE=1 to run the menagerie"),
-]
+pytestmark = pytest.mark.menagerie
 
 
 def test_every_case_builds():

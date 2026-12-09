@@ -11,6 +11,8 @@ Several dozen SDF parts built to find where meshing breaks:
 
 Each part is meshed every way yapCAD can mesh it, then measured, checked and drawn. This is not a routine test: run it when you change the mesher, and compare against a baseline.
 
+The menagerie needs scipy, which yapCAD itself does not (`pip install scipy`).
+
 ```bash
 python tools/sdf_menagerie                       # quick tier: 68 instances
 python tools/sdf_menagerie --tier full --jobs 8  # each case at two resolutions, plus a rotated copy
