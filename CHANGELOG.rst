@@ -23,6 +23,7 @@ Unreleased
   mesh and an interactive viewer. It isn't a routine test, so it doesn't
   run in CI. The first run's findings are in
   ``docs/sdf-adaptive-contouring.md`` section 8.
+
 - Dual contouring no longer leaves coincident vertices where two surface
   components of one cell pinch at a cell corner.  Such a pair can't be
   merged, so it is moved apart.  The move clipped each vertex back into
