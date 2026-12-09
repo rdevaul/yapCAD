@@ -670,7 +670,8 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
                                     vertices)
         vertices, triangles, kept = _weld_coincident(
             vertices, triangles, cell_lo, centre, spacing)
-        triangles = _flip_degenerate(vertices, triangles)
+        vertices, triangles, kept = _repair_degenerate(
+            vertices, triangles, kept)
         vertices, triangles, kept = _split_pinched(
             vertices, triangles, kept, spacing)
         normals = _vertex_normals(node, vertices, normal_sum[kept], eps,
@@ -729,7 +730,7 @@ def _assemble_leaves(node, leaves, quads, normal_sum, eps, backend):
     vertices, triangles, kept = _weld_coincident(
         leaves.vertices, triangles, leaves.cell_lo, leaves.centre,
         leaves.size[:, None])
-    triangles = _flip_degenerate(vertices, triangles)
+    vertices, triangles, kept = _repair_degenerate(vertices, triangles, kept)
     normals = _vertex_normals(node, vertices, leaf_normals[kept], eps,
                               backend)
     return Mesh(vertices, normals, triangles), kept
@@ -977,15 +978,36 @@ def _weld_coincident(vertices, triangles, cell_lo, centre, spacing):
         s = np.asarray(stranded)
         size = spacing[s] if np.ndim(spacing) else spacing
         inset = np.minimum(4.0 * epsilon, 0.25 * size)
-        toward = centre[s] - vertices[s]
-        length = np.linalg.norm(toward, axis=1, keepdims=True)
-        step = np.where(length > 0.0,
-                        toward * (inset / np.where(length > 0.0, length, 1.0)),
-                        0.0)
-        # The step towards each vertex's own mass point separates two
-        # components of one cell; the inset separates neighbouring cells.
-        vertices[s] = np.clip(vertices[s] + step,
-                              cell_lo[s] + inset, cell_lo[s] + size - inset)
+        # The inset separates neighbouring cells; it comes first, so that
+        # clipping cannot undo the step below.  (Clipping after the step
+        # once put both vertices of a pair at a cell corner on the same
+        # inset point, leaving them coincident.)
+        lo = cell_lo[s] + inset
+        hi = cell_lo[s] + size - inset
+        inside = np.clip(vertices[s], lo, hi)
+        # Each vertex then steps away from the others of its group, along
+        # the difference of their mass points, so the members of a group
+        # move apart rather than in parallel.  A vertex whose mass point is
+        # its group's mean steps towards its own mass point instead.
+        group = inverse[s]
+        _, member = np.unique(group, return_inverse=True)
+        member = member.ravel()
+        mean = np.stack([
+            np.bincount(member, weights=centre[s][:, a])
+            / np.bincount(member) for a in range(3)], axis=1)
+        away = centre[s] - mean[member]
+        toward = centre[s] - inside
+
+        def unit(x):
+            n = np.linalg.norm(x, axis=1, keepdims=True)
+            return np.where(n > 0.0, x / np.where(n > 0.0, n, 1.0), 0.0), n
+
+        away, a_len = unit(away)
+        toward, _ = unit(toward)
+        direction = np.where(a_len > 1e-12 * size, away, toward)
+        # Half an inset keeps the vertex in its closed cell (it is an inset
+        # inside on every axis) and moves a pair a whole inset apart.
+        vertices[s] = inside + 0.5 * inset * direction
 
     kept = np.nonzero(~removed)[0]
     remap = np.full(n, -1, dtype=np.int64)
@@ -1083,6 +1105,117 @@ def _flip_degenerate(vertices, triangles, rounds=8):
         if not flipped:
             break
     return tris
+
+
+def _collapse_degenerate(vertices, triangles):
+    """Collapse what flipping left: a zero-area triangle whose flip would
+    duplicate an edge that already exists.
+
+    Its middle vertex lies on its longest edge, so merging it into the
+    nearer end of that edge moves the surface by no more than that short
+    edge.  The merge is the usual edge collapse: the two triangles on the
+    short edge go, and it is made only where the result stays a manifold
+    (the link condition), no triangle round the merged vertex turns over
+    or becomes degenerate, and no triangle is duplicated.
+
+    Returns ``(triangles, removed)``: ``removed`` flags the vertices merged
+    away, which no triangle references any more.
+    """
+    tris = np.asarray(triangles).copy()
+    removed = np.zeros(len(vertices), dtype=bool)
+    if tris.size == 0:
+        return tris, removed
+    alive = np.ones(len(tris), dtype=bool)
+
+    def quality(t):
+        P = vertices[np.asarray(t)]
+        return _shape_quality(P[:, 0], P[:, 1], P[:, 2])
+
+    def normal(t):
+        P = vertices[np.asarray(t)]
+        return np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
+
+    bad = np.flatnonzero(quality(tris) < _DEGENERATE)
+    if bad.size == 0:
+        return tris, removed
+    # Incidence, only round the vertices that can take part.
+    involved = np.unique(tris[bad])
+    touch = np.flatnonzero(np.isin(tris, involved).any(axis=1))
+    incident = collections.defaultdict(set)
+    for t in touch.tolist():
+        for v in tris[t].tolist():
+            incident[v].add(t)
+
+    def faces_of(v):
+        return {t for t in incident[v] if alive[t]}
+
+    def ring(v):
+        out = set()
+        for t in faces_of(v):
+            out.update(tris[t].tolist())
+        out.discard(v)
+        return out
+
+    for t in bad.tolist():
+        if not alive[t] or quality(tris[t:t + 1])[0] >= _DEGENERATE:
+            continue
+        tri = tris[t].tolist()
+        lengths = [np.sum((vertices[tri[(k + 1) % 3]] - vertices[tri[k]])
+                          ** 2) for k in range(3)]
+        k = int(np.argmax(lengths))
+        a, b, c = tri[k], tri[(k + 1) % 3], tri[(k + 2) % 3]
+        ends = sorted((a, b), key=lambda u: np.sum((vertices[u]
+                                                    - vertices[c]) ** 2))
+        for u in ends:
+            v = c
+            if v not in incident or u not in incident:
+                continue
+            shared = faces_of(u) & faces_of(v)
+            if len(shared) != 2:
+                continue
+            opposite = set()
+            for s in shared:
+                opposite.update(tris[s].tolist())
+            opposite -= {u, v}
+            if len(opposite) != 2 or ring(u) & ring(v) != opposite:
+                continue
+            moved = sorted(faces_of(v) - shared)
+            new = [[u if x == v else x for x in tris[m].tolist()]
+                   for m in moved]
+            if new:
+                if quality(new).min() < _DEGENERATE:
+                    continue
+                if np.any(np.einsum("ij,ij->i", normal(new),
+                                    normal(tris[moved])) <= 0.0):
+                    continue
+                keep = {frozenset(tris[f].tolist())
+                        for f in faces_of(u) - shared}
+                if any(frozenset(n) in keep for n in new) or \
+                        len({frozenset(n) for n in new}) != len(new):
+                    continue
+            for s in shared:
+                alive[s] = False
+            for m, n in zip(moved, new):
+                tris[m] = n
+                incident[u].add(m)
+            incident[v] = set()
+            removed[v] = True
+            break
+    return tris[alive], removed
+
+
+def _repair_degenerate(vertices, triangles, kept):
+    """Flip, then collapse, zero-area triangles; drop the vertices a
+    collapse merged away.  ``kept`` (input vertex of each vertex) is
+    narrowed to match, so per-vertex arrays can follow."""
+    triangles = _flip_degenerate(vertices, triangles)
+    triangles, removed = _collapse_degenerate(vertices, triangles)
+    if not removed.any():
+        return vertices, triangles, kept
+    survive = np.flatnonzero(~removed)
+    remap = np.full(len(vertices), -1, dtype=np.int64)
+    remap[survive] = np.arange(len(survive))
+    return vertices[survive], remap[triangles], kept[survive]
 
 
 #: A direction no lattice plane or diagonal is normal to, for ranking

@@ -16,6 +16,43 @@ Unreleased
   (sampled as a lone corner and welded to the body at one vertex), at
   tangencies, and where small spheres graze a larger one.
 
+- Dual contouring removes zero-area triangles that flipping can't: three
+  collinear vertices, where flipping the long edge would duplicate an edge
+  that already exists.  The middle vertex is merged into the nearer end
+  of the long edge.  This is an edge collapse that keeps the mesh a
+  manifold and turns no triangle over.  The SDF mesher menagerie found
+  these on branching capsule trees, uniform and adaptive.  Sheets thinner
+  than a cell can still leave a few, where any collapse would fold the
+  surface.
+
+- The SDF mesher menagerie, ``tools/sdf_menagerie``: 73 SDF parts built to
+  find where meshing breaks:
+
+  - fractals made by subtraction and by union (Menger sponges, Sierpinski
+    tetrahedra, sphereflakes, Cantor dust);
+  - thin walls and branching tubes;
+  - tangencies and coincident faces;
+  - tiny features on large parts;
+  - fields that are not distances;
+  - real parts.
+
+  Each is meshed uniformly, adaptively, and adaptively then simplified, and
+  checked for manifold defects (including pinched vertices), for topology
+  against a known answer, for ``|f|`` and for lost features.
+  ``python tools/sdf_menagerie`` writes a report with a thumbnail of every
+  mesh and an interactive viewer. It isn't a routine test, so it doesn't
+  run in CI. The first run's findings are in
+  ``docs/sdf-adaptive-contouring.md`` section 8.
+
+- Dual contouring no longer leaves coincident vertices where two surface
+  components of one cell pinch at a cell corner.  Such a pair can't be
+  merged, so it is moved apart.  The move clipped each vertex back into
+  its cell after stepping it, which put both vertices of a corner pair on
+  the same inset point.  Now the vertices are inset first, then stepped
+  apart along the difference of their mass points.  Found by the SDF
+  mesher menagerie: 32 pairs on a 12-point star pyramid and 18 on a
+  sphere drilled by a lattice of spheres.
+
 - Stage C of adaptive dual contouring (#94): ``tolerance`` now bounds the
   error of the triangles, measured as ``simplify_mesh`` measures its own
   (``|f|`` sampled across each triangle), and not only of the vertices:
