@@ -239,6 +239,22 @@ def _fans_per_vertex(triangles):
     return out
 
 
+def test_sheets_stacked_in_one_plane_are_parted_apart():
+    # Fins standing on a plate, sharing its top face on a lattice plane:
+    # the remnant of that internal wall pinches where two flat sheets lie
+    # on each other.  Stepping each copy towards the middle of its fan
+    # moved both the same way and left 82 coincident pairs; against each
+    # fan's own normal parts them.
+    parts = [sdf.box((40, 12, 3))]
+    for i, t in enumerate(np.linspace(0.8, 0.1, 15)):
+        parts.append(sdf.translate(sdf.box((float(t), 12, 10)),
+                                   (-17.5 + 2.5 * i, 0, 6.5)))
+    mesh = sdf.dual_contour(sdf.union(*parts), cell_mm=0.2)
+    defects = sdf.manifold_defects(mesh)
+    assert defects["coincident"] == 0
+    assert defects["pinched"] == 0
+
+
 def test_manifold_defects_counts_a_pinched_vertex():
     # Two tetrahedra sharing one vertex and nothing else.
     V = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1],

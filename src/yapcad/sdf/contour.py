@@ -1270,8 +1270,8 @@ def _split_pinched(vertices, triangles, kept, size):
     thinner than a cell sampled as a lone corner and welded to the body, a
     tangency -- have every edge used twice, but the vertex is not a
     manifold point.  Each fan gets its own copy, moved a thousandth of a
-    cell (at least eight position quanta) towards the middle of its own
-    fan, so the sheets part.  That is far inside the mesher's own error,
+    cell (at least eight position quanta) into its own material, against
+    the fan's outward normal, so the sheets part.  That is far inside the mesher's own error,
     and far enough apart to survive float32 at any sensible part size, as
     one position quantum (#121) would not.
 
@@ -1292,11 +1292,13 @@ def _split_pinched(vertices, triangles, kept, size):
     lookup = {(int(v), int(f)): int(t)
               for (v, f), t in zip(pairs.tolist(), target.tolist())}
     ring = collections.defaultdict(list)
+    faces = collections.defaultdict(list)
     hit = np.isin(F, pairs[:, 0])
     for t, s in zip(*np.nonzero(hit)):
         key = (int(F[t, s]), int(fan[t, s]))
         if key in lookup:
             ring[key].extend(F[t, [(s + 1) % 3, (s + 2) % 3]].tolist())
+            faces[key].append(int(t))
             F[t, s] = lookup[key]
     V = np.concatenate([V, V[pairs[~first, 0]]])
     step = np.maximum(1e-3 * (np.asarray(size, dtype=float).ravel()
@@ -1304,12 +1306,22 @@ def _split_pinched(vertices, triangles, kept, size):
                               else np.full(len(vertices), size)),
                       8.0 * epsilon)
     moved = V.copy()
+    tri = np.asarray(triangles, dtype=np.int64)
     for (v, f), t in lookup.items():
-        centre = V[np.unique(ring[(v, f)])].mean(axis=0)
-        d = centre - V[v]
+        # Into the fan's own material, against its outward normal: that
+        # parts two sheets stacked in one plane, a tip welded to a body and
+        # two solids sharing an edge alike.  A fan whose normals cancel
+        # steps towards its own middle instead.
+        P = V[tri[faces[(v, f)]]]
+        normal = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]).sum(axis=0)
+        n = np.linalg.norm(normal)
+        if n > 1e-12:
+            moved[t] = V[v] - normal * (step[v] / n)
+            continue
+        d = V[np.unique(ring[(v, f)])].mean(axis=0) - V[v]
         n = np.linalg.norm(d)
         if n > 0.0:
-            moved[t] = V[v] + d * (min(step[v], 0.5 * n) / n)
+            moved[t] = V[v] + d * (step[v] / n)
     kept = np.concatenate([kept, kept[pairs[~first, 0]]])
     return moved, F, kept
 
