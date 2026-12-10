@@ -30,9 +30,18 @@ Unreleased
   for #4-40 to 1-8, and the allowance is applied.
 
   The ``#8-32``, ``1/4-20`` and ``5/8-11`` nuts could not be built with
-  ``representation="sdf"``: the mesh came back open at the hex's corners,
-  where the chamfer runs out to less than a cell.  The fastener builders
-  now try the neighbouring lattices, and every catalog nut meshes closed.
+  ``representation="sdf"``: on some lattices the mesh came back open at
+  the hex's corners.  The fastener builders now try the neighbouring
+  lattices, and every catalog nut meshes closed.
+
+  A fastener is now the same part in either representation.  The mesh
+  builders run a thread out over the last fifth of a lead at each end --
+  a bolt's thread sinks to its root at the tip, a nut's bore opens to a
+  countersink at each face -- and the fields ended theirs square, so the
+  two differed by up to 0.2 mm there.  ``yapcad.sdf.threads.thread`` takes
+  the run-out as ``ends``, and ``hex_nut`` and ``hex_bolt`` use it unless
+  given ``thread_ends="square"``.  A node recorded before this still
+  means a square end.
 
   ``clearance`` (``metric_hex_bolt``, ``metric_hex_nut``, the unified pair,
   and the same four DSL builtins) adds radial room for the process on top

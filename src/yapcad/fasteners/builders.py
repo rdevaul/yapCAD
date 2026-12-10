@@ -362,10 +362,10 @@ def _mesh_fastener(node, cell):
     lo, hi = node.bounds
     longest = max(hi[i] - lo[i] for i in range(3))
     resolution = max(16, math.ceil(longest / cell))
-    # A hex's chamfer runs out to nothing at its corners, and where a
-    # lattice plane lands on that sliver the mesh comes back open.  That
-    # depends on how the lattice falls, not on how fine it is, so try the
-    # neighbouring lattices before leaving it to refinement.
+    # Some lattices leave the mesh open at the hex's corners, where a
+    # vertical edge meets a face.  That depends on how the lattice falls
+    # on the corner, not on how fine it is, so try the neighbouring
+    # lattices before leaving it to refinement.
     for cells in range(resolution, resolution + 4):
         try:
             return to_solid(node, resolution=cells, refine=False)

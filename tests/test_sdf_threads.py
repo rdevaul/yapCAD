@@ -25,9 +25,28 @@ M8_THREAD = _make_profile_from_catalog(M8["thread"], internal=True)
 WF, T = M8["body"]["width_across_flats"], M8["body"]["thickness"]
 
 
-def in_nut(q, spec, wf, hand=1.0):
+def run_out(radius, z, z0, z1, lead, r0, r1):
+    """A thread's radius where it runs out, as
+    :func:`yapcad.threadgen.sample_thread_profile` has it: over a fifth of
+    a lead at each end it moves in a straight line to ``r0`` or ``r1``."""
+    run = 0.2 * lead
+    blend = np.clip(np.minimum((z - z0) / run, (z1 - z) / run), 0.0, 1.0)
+    toward = np.where(z < 0.5 * (z0 + z1), r0, r1)
+    return blend * radius + (1.0 - blend) * toward
+
+
+def countersunk(radius, z, spec, t):
+    """A nut's bore: at each face it opens to a thread depth beyond the
+    major radius."""
+    beyond = spec.D_nominal / 2.0 + spec.thread_depth_ratio * spec.P_pitch
+    return run_out(radius, z, 0.0, t, spec.P_pitch * spec.starts,
+                   beyond, beyond)
+
+
+def in_nut(q, spec, wf, hand=1.0, taper=None):
     """Independent point classification: inside the hexagon, outside the
-    helical hole r < R(u)."""
+    helical hole r < R(u).  ``taper`` is the nut's thickness when its
+    thread runs out at the faces."""
     prof = np.array(sdf.thread_profile(spec))
     pitch = spec.P_pitch
     lead = pitch * spec.starts
@@ -37,14 +56,21 @@ def in_nut(q, spec, wf, hand=1.0):
     flats = np.max([q[:, 0] * math.cos(k * math.pi / 3)
                     + q[:, 1] * math.sin(k * math.pi / 3)
                     for k in range(6)], axis=0)
-    return (flats <= wf / 2) & (r > np.interp(u, prof[:, 0], prof[:, 1]))
+    radius = np.interp(u, prof[:, 0], prof[:, 1])
+    if taper is not None:
+        radius = countersunk(radius, q[:, 2], spec, taper)
+    return (flats <= wf / 2) & (r > radius)
 
 
 def analytic_volume(spec, wf, t):
-    """Hexagon prism less the hole, whose section has area pi mean(R^2)."""
+    """Hexagon prism less the hole, whose section at each height has area
+    pi mean(R^2) over a pitch."""
     prof = np.array(sdf.thread_profile(spec))
-    u = np.linspace(0, spec.P_pitch, 200001)
-    hole = math.pi * t * np.mean(np.interp(u, prof[:, 0], prof[:, 1]) ** 2)
+    u = np.linspace(0, spec.P_pitch, 2001)
+    z = (np.arange(4000) + 0.5) * t / 4000
+    radius = countersunk(np.interp(u, prof[:, 0], prof[:, 1])[None, :],
+                         z[:, None], spec, t)
+    hole = math.pi * t * np.mean(radius ** 2)
     return 2 * math.sqrt(3) * (wf / 2) ** 2 * t - hole
 
 
@@ -62,18 +88,20 @@ def test_thread_profile_matches_threadgen():
             _radius_at(M8_THREAD, u, u), abs=1e-12)
 
 
+@pytest.mark.parametrize("ends", ["taper", "square"])
 @pytest.mark.parametrize("hand,starts", [("right", 1), ("left", 1),
                                          ("right", 2)])
-def test_nut_field_classifies_every_point_correctly(hand, starts):
+def test_nut_field_classifies_every_point_correctly(hand, starts, ends):
     spec = ThreadProfile(D_nominal=M8_THREAD.D_nominal,
                          P_pitch=M8_THREAD.P_pitch,
                          crest_flat_ratio=M8_THREAD.crest_flat_ratio,
                          root_flat_ratio=M8_THREAD.root_flat_ratio,
                          thread_depth_ratio=M8_THREAD.thread_depth_ratio,
                          handedness=hand, starts=starts, internal=True)
-    node = sdf.hex_nut(spec, WF, T)
+    node = sdf.hex_nut(spec, WF, T, thread_ends=ends)
     q = sample(100000)
-    expected = in_nut(q, spec, WF, 1.0 if hand == "right" else -1.0)
+    expected = in_nut(q, spec, WF, 1.0 if hand == "right" else -1.0,
+                      taper=T if ends == "taper" else None)
     assert np.array_equal(sdf.evaluate(node, q) < 0, expected)
 
 
@@ -135,7 +163,7 @@ def test_thread_validation():
 # ---------------------------------------------------------------------------
 
 
-def bolt_node(length=20.0):
+def bolt_node(length=20.0, thread_ends="taper"):
     from yapcad.fasteners.catalog import get_bolt_data
     data = get_bolt_data("metric_coarse", "M8", "6g")
     spec = _make_profile_from_catalog(data["thread"], internal=False)
@@ -144,7 +172,8 @@ def bolt_node(length=20.0):
                         head["width_across_flats"],
                         washer_thickness=head.get("washer_face_thickness",
                                                   0.5),
-                        washer_diameter=head.get("washer_face_diameter"))
+                        washer_diameter=head.get("washer_face_diameter"),
+                        thread_ends=thread_ends)
     return node, spec
 
 
@@ -160,8 +189,12 @@ def in_bolt(q, node, spec):
     flats = np.max([q[:, 0] * math.cos(k * math.pi / 3)
                     + q[:, 1] * math.sin(k * math.pi / 3)
                     for k in range(6)], axis=0)
-    threaded = (z >= 0) & (z <= lt) & \
-        (r < np.interp(u, prof[:, 0], prof[:, 1]))
+    radius = np.interp(u, prof[:, 0], prof[:, 1])
+    if p.get("thread_ends") == "taper":
+        # Down to the root at the tip, up to the crest at the shank.
+        radius = run_out(radius, z, 0.0, lt, spec.P_pitch, prof[:, 1].min(),
+                         prof[:, 1].max())
+    threaded = (z >= 0) & (z <= lt) & (r < radius)
     shank = (z > lt) & (z <= ls) & (r < p["shank_diameter"] / 2)
     washer = (z > ls) & (z <= top) & (r < p["washer_diameter"] / 2)
     head = (z > top) & (z <= top + p["head_height"]) & \
@@ -169,8 +202,9 @@ def in_bolt(q, node, spec):
     return threaded | shank | washer | head
 
 
-def test_bolt_field_classifies_every_point_correctly():
-    node, spec = bolt_node()
+@pytest.mark.parametrize("ends", ["taper", "square"])
+def test_bolt_field_classifies_every_point_correctly(ends):
+    node, spec = bolt_node(thread_ends=ends)
     lo, hi = node.bounds
     q = np.random.default_rng(7).uniform(lo, hi, (100000, 3))
     assert np.array_equal(sdf.evaluate(node, q) < 0, in_bolt(q, node, spec))

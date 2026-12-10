@@ -305,10 +305,74 @@ def test_clearance_opens_the_fit_by_what_it_says():
     assert loose - tight == pytest.approx(0.1, abs=0.02)
 
 
+# -- one part in either representation ----------------------------------------
+
+def _mesh_surface_against_field(monkeypatch, build):
+    """Points on the mesh builders' surface, and the field builders' field
+    at them: zero where the two describe the same part."""
+    from yapcad.fasteners import builders
+    from yapcad.sdf.evaluate import evaluate
+
+    seen = {}
+    mesh_fastener = builders._mesh_fastener
+
+    def keep(node, cell):
+        seen["node"] = node
+        return mesh_fastener(node, cell)
+
+    monkeypatch.setattr(builders, "_mesh_fastener", keep)
+    build(representation="sdf", simplify=False)
+    centres = []
+    for surface in build(representation="mesh")[1]:
+        vertices = np.array([v[:3] for v in surface[1]], dtype=float)
+        centres.append(vertices[np.array(surface[3])].mean(axis=1))
+    centres = np.vstack(centres)
+    return centres, np.abs(evaluate(seen["node"], centres))
+
+
+@pytest.mark.parametrize("build, pitch", [
+    (lambda **kw: metric_hex_bolt("M6", 20.0, **kw), 1.0),
+    (lambda **kw: metric_hex_nut("M6", **kw), 1.0),
+    (lambda **kw: unified_hex_nut("1/4-20", **kw), 1.27),
+], ids=["M6 bolt", "M6 nut", "1/4-20 nut"])
+def test_mesh_and_field_fasteners_are_the_same_part(monkeypatch, build,
+                                                    pitch):
+    centres, off = _mesh_surface_against_field(monkeypatch, build)
+    # Away from the ends, the mesh's facets cut a few microns inside the
+    # true surface.
+    assert np.percentile(off, 90) < 5e-3
+    # Where the threads run out the mesh has only a few samples across a
+    # steep cone, and its facets leave the surface the field follows.
+    assert off.max() < 0.25 * pitch
+    assert (off > 0.05).mean() < 0.02
+
+
+def test_a_field_thread_runs_out_as_the_mesh_thread_does(monkeypatch):
+    # Ended square, the field bolt's thread stands a fifth of a millimetre
+    # proud of the mesh bolt's at the tip.
+    from yapcad.sdf.evaluate import evaluate
+    from yapcad.sdf.threads import hex_bolt, thread_profile
+    data = get_bolt_data("metric_coarse", "M8", "6g")["thread"]
+    spec = _make_profile_from_catalog(data, internal=False)
+    args = (spec, 20.0, 30.0, 5.3, 13.0)
+    crest = spec.D_nominal / 2.0
+    root = min(r for _, r in thread_profile(spec))
+    # At the very tip the tapered thread has sunk to its root everywhere.
+    ring = np.array([[np.cos(a), np.sin(a), 0.0]
+                     for a in np.linspace(0.0, 6.2, 40)])
+    point_at = 0.5 * (root + crest) * ring + [0.0, 0.0, 1e-3]
+    assert (evaluate(hex_bolt(*args), point_at) > 0.0).all()
+    square = evaluate(hex_bolt(*args, thread_ends="square"), point_at)
+    assert (square < 0.0).any()
+    # A node recorded before the run-out existed has no such key.
+    assert "thread_ends" not in hex_bolt(*args, thread_ends="square").p
+    assert hex_bolt(*args).p["thread_ends"] == "taper"
+
+
 @pytest.mark.parametrize("size", ["#8-32", "1/4-20", "5/8-11"])
-def test_a_nut_whose_chamfer_falls_on_the_lattice_still_closes(size):
-    # At these sizes the first lattice puts a plane on the sliver the
-    # chamfer leaves at a hex corner, and the mesh came back open.
+def test_a_nut_the_first_lattice_leaves_open_still_closes(size):
+    # At these sizes the first lattice leaves the mesh open at the hex's
+    # corners; a neighbouring one does not.
     from yapcad.geom3d import issolidclosed
     nut = unified_hex_nut(size, representation="sdf", simplify=False)
     assert issolidclosed(nut)
