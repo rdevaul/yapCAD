@@ -21,6 +21,7 @@ from yapcad.fasteners import (
     metric_hex_bolt,
     metric_hex_nut,
     thread_limits,
+    unified_hex_nut,
 )
 from yapcad.fasteners.builders import _make_profile_from_catalog
 
@@ -140,6 +141,59 @@ def test_the_maximum_material_profile_is_the_basic_profile():
             0.625 * math.sqrt(3) / 2 * pitch, abs=2e-4)
 
 
+# -- unified threads ----------------------------------------------------------
+
+# Published ASME B1.1 UNC limits of size, in inches.
+# 2A / 3A: (major max, major min, pitch max, pitch min)
+# 2B / 3B: (minor min, minor max, pitch min, pitch max)
+ASME_B1_1 = {
+ "#4-40":  {"2A":(0.1112,0.1061,0.0950,0.0925),"2B":(0.0849,0.0939,0.0958,0.0991),"3A":(0.1120,0.1069,0.0958,0.0939),"3B":(0.0849,0.0939,0.0958,0.0982)},
+ "#6-32":  {"2A":(0.1372,0.1312,0.1169,0.1141),"2B":(0.1040,0.1140,0.1177,0.1214),"3A":(0.1380,0.1320,0.1177,0.1156),"3B":(0.1040,0.1140,0.1177,0.1204)},
+ "#8-32":  {"2A":(0.1631,0.1571,0.1428,0.1399),"2B":(0.1300,0.1390,0.1437,0.1475),"3A":(0.1640,0.1580,0.1437,0.1415),"3B":(0.1300,0.1389,0.1437,0.1465)},
+ "#10-24": {"2A":(0.1890,0.1818,0.1619,0.1586),"2B":(0.1450,0.1560,0.1629,0.1672),"3A":(0.1900,0.1828,0.1629,0.1604),"3B":(0.1450,0.1555,0.1629,0.1661)},
+ # 3B for #12-24 was not found published; computed from the ASME B1.1
+ # formulas, which reproduce the published 3B values of the other sizes.
+ "#12-24": {"2A":(0.2150,0.2078,0.1879,0.1845),"2B":(0.1710,0.1810,0.1889,0.1933),"3A":(0.2160,0.2088,0.1889,0.1863),"3B":(0.1710,0.1807,0.1889,0.1922)},
+ "1/4-20": {"2A":(0.2489,0.2408,0.2164,0.2127),"2B":(0.1960,0.2070,0.2175,0.2224),"3A":(0.2500,0.2419,0.2175,0.2147),"3B":(0.1960,0.2067,0.2175,0.2211)},
+ "5/16-18":{"2A":(0.3113,0.3026,0.2752,0.2712),"2B":(0.2520,0.2650,0.2764,0.2817),"3A":(0.3125,0.3038,0.2764,0.2734),"3B":(0.2520,0.2630,0.2764,0.2803)},
+ "3/8-16": {"2A":(0.3737,0.3643,0.3331,0.3287),"2B":(0.3070,0.3210,0.3344,0.3401),"3A":(0.3750,0.3656,0.3344,0.3311),"3B":(0.3070,0.3182,0.3344,0.3387)},
+ "7/16-14":{"2A":(0.4361,0.4258,0.3897,0.3850),"2B":(0.3600,0.3760,0.3911,0.3972),"3A":(0.4375,0.4272,0.3911,0.3876),"3B":(0.3600,0.3717,0.3911,0.3957)},
+ "1/2-13": {"2A":(0.4985,0.4876,0.4485,0.4435),"2B":(0.4170,0.4340,0.4500,0.4565),"3A":(0.5000,0.4891,0.4500,0.4463),"3B":(0.4170,0.4284,0.4500,0.4548)},
+ "9/16-12":{"2A":(0.5609,0.5495,0.5068,0.5016),"2B":(0.4720,0.4900,0.5084,0.5152),"3A":(0.5625,0.5511,0.5084,0.5045),"3B":(0.4720,0.4843,0.5084,0.5135)},
+ "5/8-11": {"2A":(0.6234,0.6113,0.5644,0.5589),"2B":(0.5270,0.5460,0.5660,0.5732),"3A":(0.6250,0.6129,0.5660,0.5619),"3B":(0.5270,0.5391,0.5660,0.5714)},
+ "3/4-10": {"2A":(0.7482,0.7353,0.6832,0.6773),"2B":(0.6420,0.6630,0.6850,0.6927),"3A":(0.7500,0.7371,0.6850,0.6806),"3B":(0.6420,0.6545,0.6850,0.6907)},
+ "7/8-9":  {"2A":(0.8731,0.8592,0.8009,0.7946),"2B":(0.7550,0.7780,0.8028,0.8110),"3A":(0.8750,0.8611,0.8028,0.7981),"3B":(0.7550,0.7681,0.8028,0.8089)},
+ "1-8":    {"2A":(0.9980,0.9830,0.9168,0.9100),"2B":(0.8650,0.8900,0.9188,0.9276),"3A":(1.0000,0.9850,0.9188,0.9137),"3B":(0.8650,0.8797,0.9188,0.9254)},
+}
+
+
+@pytest.mark.parametrize("size", sorted(ASME_B1_1))
+@pytest.mark.parametrize("cls", ["2A", "3A", "2B", "3B"])
+def test_unified_classes_reproduce_the_published_limits(size, cls):
+    internal = cls.endswith("B")
+    data = (get_nut_data if internal else get_bolt_data)(
+        "unified_coarse", size, cls)["thread"]
+    first = thread_limits(data, internal, 0.0, 0.0)
+    last = thread_limits(data, internal, 1.0, 0.0)
+    crest = "minor" if internal else "major"
+    published = [25.4 * value for value in ASME_B1_1[size][cls]]
+    modelled = [first[crest], last[crest], first["pitch"], last["pitch"]]
+    # The catalog is in millimetres to 0.001 and the standard in inches to
+    # 0.0001, so each of a limit's terms can be half a step off.
+    assert modelled == pytest.approx(published, abs=3.5e-3)
+
+
+@pytest.mark.parametrize("size", sorted(ASME_B1_1))
+def test_a_unified_bolt_never_interferes_with_its_nut(size):
+    bolt = thread_limits(
+        get_bolt_data("unified_coarse", size, "2A")["thread"], False, 0.0, 0.0)
+    nut = thread_limits(
+        get_nut_data("unified_coarse", size, "2B")["thread"], True, 0.0, 0.0)
+    assert nut["pitch"] > bolt["pitch"]
+    assert nut["major"] > bolt["major"]
+    assert nut["minor"] > bolt["minor"]
+
+
 # -- the clearance ------------------------------------------------------------
 
 @pytest.mark.parametrize("clearance", [0.05, 0.1, 0.2])
@@ -249,6 +303,15 @@ def test_clearance_opens_the_fit_by_what_it_says():
     tight, _ = _gap("M6", 1.0, clearance=0.0)
     loose, _ = _gap("M6", 1.0, clearance=0.1)
     assert loose - tight == pytest.approx(0.1, abs=0.02)
+
+
+@pytest.mark.parametrize("size", ["#8-32", "1/4-20", "5/8-11"])
+def test_a_nut_whose_chamfer_falls_on_the_lattice_still_closes(size):
+    # At these sizes the first lattice puts a plane on the sliver the
+    # chamfer leaves at a hex corner, and the mesh came back open.
+    from yapcad.geom3d import issolidclosed
+    nut = unified_hex_nut(size, representation="sdf", simplify=False)
+    assert issolidclosed(nut)
 
 
 def test_a_fastener_says_how_its_thread_was_sized():

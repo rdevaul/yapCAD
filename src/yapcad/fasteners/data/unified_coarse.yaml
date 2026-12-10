@@ -8,6 +8,15 @@ description: "Unified National Coarse (UNC) thread series with hex bolt and nut 
 
 # All dimensions in millimeters (converted from inches for internal consistency)
 # Original inch values noted in comments
+#
+# Tolerances: the 2A, 3A, 2B and 3B entries are derived from published
+# ASME B1.1 limits of size, converted to millimeters (allowance = nominal -
+# major max, Td = major max - min, Td2 and TD2 = pitch max - min, TD1 =
+# minor max - min).  The 3B entry for #12-24 was not found published and is
+# computed from the ASME B1.1 formulas.  Classes 1A and 1B are not modeled.
+# EI1 is the lower deviation of the internal minor diameter from
+# basic_minor_diameter: ASME B1.1 rounds that limit to 0.001", so it is not
+# exactly the basic value.
 
 # Thread geometry per ASME B1.1
 # H = 0.866025 * P (height of fundamental triangle)
@@ -55,21 +64,23 @@ sizes:
     basic_minor_diameter: 2.157
     tolerances:
       2A:
-        allowance: 0.038       # 0.0015"
-        Td2: 0.097             # Pitch diameter tolerance
-        Td: 0.109              # Major diameter tolerance
+        allowance: 0.020
+        Td2: 0.064
+        Td: 0.130
       3A:
         allowance: 0.000
-        Td2: 0.076
-        Td: 0.086
+        Td2: 0.048
+        Td: 0.130
       2B:
         EI: 0.000
-        TD2: 0.102
-        TD1: 0.127
+        EI1: -0.001
+        TD2: 0.084
+        TD1: 0.229
       3B:
         EI: 0.000
-        TD2: 0.081
-        TD1: 0.102
+        EI1: -0.001
+        TD2: 0.061
+        TD1: 0.229
     hex_bolt:
       width_across_flats: 6.35   # 1/4"
       width_across_corners: 7.34
@@ -89,21 +100,23 @@ sizes:
     basic_minor_diameter: 2.647
     tolerances:
       2A:
-        allowance: 0.043
-        Td2: 0.109
-        Td: 0.122
+        allowance: 0.020
+        Td2: 0.071
+        Td: 0.152
       3A:
         allowance: 0.000
-        Td2: 0.086
-        Td: 0.097
+        Td2: 0.053
+        Td: 0.152
       2B:
         EI: 0.000
-        TD2: 0.114
-        TD1: 0.145
+        EI1: -0.005
+        TD2: 0.094
+        TD1: 0.254
       3B:
         EI: 0.000
-        TD2: 0.091
-        TD1: 0.114
+        EI1: -0.005
+        TD2: 0.069
+        TD1: 0.254
     hex_bolt:
       width_across_flats: 7.94   # 5/16"
       width_across_corners: 9.17
@@ -123,21 +136,23 @@ sizes:
     basic_minor_diameter: 3.307
     tolerances:
       2A:
-        allowance: 0.046
-        Td2: 0.114
-        Td: 0.127
+        allowance: 0.023
+        Td2: 0.074
+        Td: 0.152
       3A:
         allowance: 0.000
-        Td2: 0.091
-        Td: 0.102
+        Td2: 0.056
+        Td: 0.152
       2B:
         EI: 0.000
-        TD2: 0.119
-        TD1: 0.152
+        EI1: -0.005
+        TD2: 0.097
+        TD1: 0.229
       3B:
         EI: 0.000
-        TD2: 0.094
-        TD1: 0.119
+        EI1: -0.005
+        TD2: 0.071
+        TD1: 0.226
     hex_bolt:
       width_across_flats: 8.73   # 11/32"
       width_across_corners: 10.08
@@ -157,21 +172,23 @@ sizes:
     basic_minor_diameter: 3.681
     tolerances:
       2A:
-        allowance: 0.051
-        Td2: 0.127
-        Td: 0.145
+        allowance: 0.025
+        Td2: 0.084
+        Td: 0.183
       3A:
         allowance: 0.000
-        Td2: 0.102
-        Td: 0.114
+        Td2: 0.064
+        Td: 0.183
       2B:
         EI: 0.000
-        TD2: 0.135
-        TD1: 0.170
+        EI1: 0.002
+        TD2: 0.109
+        TD1: 0.279
       3B:
         EI: 0.000
-        TD2: 0.107
-        TD1: 0.135
+        EI1: 0.002
+        TD2: 0.081
+        TD1: 0.267
     hex_bolt:
       width_across_flats: 9.53   # 3/8"
       width_across_corners: 11.00
@@ -191,21 +208,23 @@ sizes:
     basic_minor_diameter: 4.341
     tolerances:
       2A:
-        allowance: 0.053
-        Td2: 0.132
-        Td: 0.150
+        allowance: 0.025
+        Td2: 0.086
+        Td: 0.183
       3A:
         allowance: 0.000
-        Td2: 0.104
-        Td: 0.119
+        Td2: 0.066
+        Td: 0.183
       2B:
         EI: 0.000
-        TD2: 0.140
-        TD1: 0.178
+        EI1: 0.002
+        TD2: 0.112
+        TD1: 0.254
       3B:
         EI: 0.000
-        TD2: 0.112
-        TD1: 0.140
+        EI1: 0.002
+        TD2: 0.084
+        TD1: 0.246
     hex_bolt:
       width_across_flats: 9.53
       width_across_corners: 11.00
@@ -226,21 +245,23 @@ sizes:
     basic_minor_diameter: 4.976
     tolerances:
       2A:
-        allowance: 0.056
-        Td2: 0.145
-        Td: 0.163
+        allowance: 0.028
+        Td2: 0.094
+        Td: 0.206
       3A:
         allowance: 0.000
-        Td2: 0.114
-        Td: 0.130
+        Td2: 0.071
+        Td: 0.206
       2B:
         EI: 0.000
-        TD2: 0.152
-        TD1: 0.193
+        EI1: 0.002
+        TD2: 0.124
+        TD1: 0.279
       3B:
         EI: 0.000
-        TD2: 0.122
-        TD1: 0.152
+        EI1: 0.002
+        TD2: 0.091
+        TD1: 0.272
     hex_bolt:
       width_across_flats: 11.11  # 7/16"
       width_across_corners: 12.83
@@ -260,21 +281,23 @@ sizes:
     basic_minor_diameter: 6.410
     tolerances:
       2A:
-        allowance: 0.061
-        Td2: 0.155
-        Td: 0.175
+        allowance: 0.030
+        Td2: 0.102
+        Td: 0.221
       3A:
         allowance: 0.000
-        Td2: 0.124
-        Td: 0.140
+        Td2: 0.076
+        Td: 0.221
       2B:
         EI: 0.000
-        TD2: 0.163
-        TD1: 0.208
+        EI1: -0.009
+        TD2: 0.135
+        TD1: 0.330
       3B:
         EI: 0.000
-        TD2: 0.130
-        TD1: 0.163
+        EI1: -0.009
+        TD2: 0.099
+        TD1: 0.279
     hex_bolt:
       width_across_flats: 12.70  # 1/2"
       width_across_corners: 14.67
@@ -294,21 +317,23 @@ sizes:
     basic_minor_diameter: 7.805
     tolerances:
       2A:
-        allowance: 0.066
-        Td2: 0.168
-        Td: 0.188
+        allowance: 0.033
+        Td2: 0.112
+        Td: 0.239
       3A:
         allowance: 0.000
-        Td2: 0.132
-        Td: 0.150
+        Td2: 0.084
+        Td: 0.239
       2B:
         EI: 0.000
-        TD2: 0.175
-        TD1: 0.224
+        EI1: -0.007
+        TD2: 0.145
+        TD1: 0.356
       3B:
         EI: 0.000
-        TD2: 0.140
-        TD1: 0.175
+        EI1: -0.007
+        TD2: 0.109
+        TD1: 0.284
     hex_bolt:
       width_across_flats: 14.29  # 9/16"
       width_across_corners: 16.50
@@ -328,21 +353,23 @@ sizes:
     basic_minor_diameter: 9.149
     tolerances:
       2A:
-        allowance: 0.071
-        Td2: 0.180
-        Td: 0.203
+        allowance: 0.036
+        Td2: 0.119
+        Td: 0.262
       3A:
         allowance: 0.000
-        Td2: 0.145
-        Td: 0.163
+        Td2: 0.089
+        Td: 0.262
       2B:
         EI: 0.000
-        TD2: 0.188
-        TD1: 0.241
+        EI1: -0.005
+        TD2: 0.155
+        TD1: 0.406
       3B:
         EI: 0.000
-        TD2: 0.152
-        TD1: 0.188
+        EI1: -0.005
+        TD2: 0.117
+        TD1: 0.297
     hex_bolt:
       width_across_flats: 15.88  # 5/8"
       width_across_corners: 18.33
@@ -362,21 +389,23 @@ sizes:
     basic_minor_diameter: 10.585
     tolerances:
       2A:
-        allowance: 0.076
-        Td2: 0.193
-        Td: 0.216
+        allowance: 0.038
+        Td2: 0.127
+        Td: 0.277
       3A:
         allowance: 0.000
-        Td2: 0.155
-        Td: 0.173
+        Td2: 0.094
+        Td: 0.277
       2B:
         EI: 0.000
-        TD2: 0.201
-        TD1: 0.259
+        EI1: 0.007
+        TD2: 0.165
+        TD1: 0.432
       3B:
         EI: 0.000
-        TD2: 0.163
-        TD1: 0.201
+        EI1: 0.007
+        TD2: 0.122
+        TD1: 0.290
     hex_bolt:
       width_across_flats: 19.05  # 3/4"
       width_across_corners: 22.00
@@ -396,21 +425,23 @@ sizes:
     basic_minor_diameter: 11.997
     tolerances:
       2A:
-        allowance: 0.079
-        Td2: 0.203
-        Td: 0.226
+        allowance: 0.041
+        Td2: 0.132
+        Td: 0.290
       3A:
         allowance: 0.000
-        Td2: 0.163
-        Td: 0.183
+        Td2: 0.099
+        Td: 0.290
       2B:
         EI: 0.000
-        TD2: 0.213
-        TD1: 0.274
+        EI1: -0.008
+        TD2: 0.173
+        TD1: 0.457
       3B:
         EI: 0.000
-        TD2: 0.170
-        TD1: 0.213
+        EI1: -0.008
+        TD2: 0.130
+        TD1: 0.312
     hex_bolt:
       width_across_flats: 20.64  # 13/16"
       width_across_corners: 23.83
@@ -430,21 +461,23 @@ sizes:
     basic_minor_diameter: 13.375
     tolerances:
       2A:
-        allowance: 0.084
-        Td2: 0.213
-        Td: 0.239
+        allowance: 0.041
+        Td2: 0.140
+        Td: 0.307
       3A:
         allowance: 0.000
-        Td2: 0.170
-        Td: 0.193
+        Td2: 0.104
+        Td: 0.307
       2B:
         EI: 0.000
-        TD2: 0.224
-        TD1: 0.287
+        EI1: 0.011
+        TD2: 0.183
+        TD1: 0.483
       3B:
         EI: 0.000
-        TD2: 0.178
-        TD1: 0.224
+        EI1: 0.011
+        TD2: 0.137
+        TD1: 0.307
     hex_bolt:
       width_across_flats: 23.81  # 15/16"
       width_across_corners: 27.50
@@ -464,21 +497,23 @@ sizes:
     basic_minor_diameter: 16.299
     tolerances:
       2A:
-        allowance: 0.089
-        Td2: 0.226
-        Td: 0.254
+        allowance: 0.046
+        Td2: 0.150
+        Td: 0.328
       3A:
         allowance: 0.000
-        Td2: 0.180
-        Td: 0.203
+        Td2: 0.112
+        Td: 0.328
       2B:
         EI: 0.000
-        TD2: 0.239
-        TD1: 0.305
+        EI1: 0.008
+        TD2: 0.196
+        TD1: 0.533
       3B:
         EI: 0.000
-        TD2: 0.188
-        TD1: 0.239
+        EI1: 0.008
+        TD2: 0.145
+        TD1: 0.317
     hex_bolt:
       width_across_flats: 28.58  # 1-1/8"
       width_across_corners: 33.00
@@ -498,21 +533,23 @@ sizes:
     basic_minor_diameter: 19.171
     tolerances:
       2A:
-        allowance: 0.094
-        Td2: 0.244
-        Td: 0.274
+        allowance: 0.048
+        Td2: 0.160
+        Td: 0.353
       3A:
         allowance: 0.000
-        Td2: 0.193
-        Td: 0.218
+        Td2: 0.119
+        Td: 0.353
       2B:
         EI: 0.000
-        TD2: 0.254
-        TD1: 0.325
+        EI1: 0.006
+        TD2: 0.208
+        TD1: 0.584
       3B:
         EI: 0.000
-        TD2: 0.203
-        TD1: 0.254
+        EI1: 0.006
+        TD2: 0.155
+        TD1: 0.333
     hex_bolt:
       width_across_flats: 33.34  # 1-5/16"
       width_across_corners: 38.50
@@ -532,21 +569,23 @@ sizes:
     basic_minor_diameter: 21.963
     tolerances:
       2A:
-        allowance: 0.102
-        Td2: 0.262
-        Td: 0.292
+        allowance: 0.051
+        Td2: 0.173
+        Td: 0.381
       3A:
         allowance: 0.000
-        Td2: 0.208
-        Td: 0.236
+        Td2: 0.130
+        Td: 0.381
       2B:
         EI: 0.000
-        TD2: 0.274
-        TD1: 0.351
+        EI1: 0.008
+        TD2: 0.224
+        TD1: 0.635
       3B:
         EI: 0.000
-        TD2: 0.218
-        TD1: 0.274
+        EI1: 0.008
+        TD2: 0.168
+        TD1: 0.373
     hex_bolt:
       width_across_flats: 38.10  # 1-1/2"
       width_across_corners: 44.00

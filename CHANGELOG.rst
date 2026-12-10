@@ -19,8 +19,20 @@ Unreleased
   material) to 1 (minimum); the default 0.5 is the middle, which is what a
   part made to the class looks like.  The catalog's 6g and 6H tolerances
   are corrected against the published ISO 965-2 limits of size, which the
-  two ends of the range now reproduce for M3 to M24.  The unified
-  catalog's allowance, which was being read as zero, is applied.
+  two ends of the range now reproduce for M3 to M24.
+
+  The unified catalog's tolerances were not ASME B1.1's either: its 2A
+  allowances were about twice the standard's, its pitch diameter
+  tolerances about one and a half times, and its nuts' minor diameter
+  tolerances about six tenths, while the allowance itself was being read
+  as zero.  The 2A, 3A, 2B and 3B entries are corrected against the
+  published limits of size, which the two ends of the range now reproduce
+  for #4-40 to 1-8, and the allowance is applied.
+
+  The ``#8-32``, ``1/4-20`` and ``5/8-11`` nuts could not be built with
+  ``representation="sdf"``: the mesh came back open at the hex's corners,
+  where the chamfer runs out to less than a cell.  The fastener builders
+  now try the neighbouring lattices, and every catalog nut meshes closed.
 
   ``clearance`` (``metric_hex_bolt``, ``metric_hex_nut``, the unified pair,
   and the same four DSL builtins) adds radial room for the process on top

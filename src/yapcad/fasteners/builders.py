@@ -107,7 +107,10 @@ def thread_limits(thread_data: dict, internal: bool = False,
         pitch_tol = float(tol.get("TD2", 0.0))
         crest_tol = float(tol.get("TD1", pitch_tol))
         pitch_d = basic_pitch + low + t * pitch_tol + 2.0 * c
-        minor = basic_minor + low + t * crest_tol + 2.0 * c
+        # The standard may round the minor diameter's lower limit, so a
+        # catalog can give it its own deviation (EI1).
+        minor_low = float(tol.get("EI1", low))
+        minor = basic_minor + minor_low + t * crest_tol + 2.0 * c
         # The root of an internal thread -- its major diameter -- has no
         # upper limit; it follows the flanks, keeping the basic P/8 flat.
         major = pitch_d + (nominal - basic_pitch)
@@ -355,10 +358,20 @@ def _fastener_cell(thread_spec):
 def _mesh_fastener(node, cell):
     import math
 
-    from yapcad.sdf.convert import to_solid
+    from yapcad.sdf.convert import NonManifoldMeshError, to_solid
     lo, hi = node.bounds
     longest = max(hi[i] - lo[i] for i in range(3))
-    return to_solid(node, resolution=max(16, math.ceil(longest / cell)))
+    resolution = max(16, math.ceil(longest / cell))
+    # A hex's chamfer runs out to nothing at its corners, and where a
+    # lattice plane lands on that sliver the mesh comes back open.  That
+    # depends on how the lattice falls, not on how fine it is, so try the
+    # neighbouring lattices before leaving it to refinement.
+    for cells in range(resolution, resolution + 4):
+        try:
+            return to_solid(node, resolution=cells, refine=False)
+        except NonManifoldMeshError:
+            continue
+    return to_solid(node, resolution=resolution)
 
 
 def _build_hex_bolt_sdf(profile, spec, simplify=None):
