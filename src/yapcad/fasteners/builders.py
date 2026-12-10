@@ -6,6 +6,9 @@ delegating to the core thread generation in yapcad.threadgen.
 
 from __future__ import annotations
 
+import math
+import os
+import warnings
 from dataclasses import replace
 from pathlib import Path
 from typing import Optional
@@ -18,7 +21,153 @@ from .catalog import get_bolt_data, get_nut_data
 __all__ = [
     "build_hex_bolt_from_catalog",
     "build_hex_nut_from_catalog",
+    "thread_limits",
+    "default_clearance",
+    "DEFAULT_TOLERANCE_POSITION",
 ]
+
+
+#: tan of the flank half-angle of a 60 degree thread.
+_TAN_FLANK = math.tan(math.radians(30.0))
+
+#: Height of the fundamental triangle over the pitch (ISO 68-1, ASME B1.1).
+_H = math.sqrt(3.0) / 2.0
+
+#: Where in its class's tolerance zone a thread is made: 0 is the maximum
+#: material limit (the tightest part the class allows), 1 the minimum
+#: material limit.  The middle is what a part made to the class looks like.
+DEFAULT_TOLERANCE_POSITION = 0.5
+
+#: Remaining radial overlap of mating threads, as a fraction of the basic
+#: overlap, below which a clearance is called out as leaving little thread.
+_THIN_ENGAGEMENT = 0.5
+
+
+def default_clearance() -> float:
+    """The clearance fastener threads are built with when none is given:
+    ``YAPCAD_FASTENER_CLEARANCE`` in millimetres, or 0."""
+    value = os.environ.get("YAPCAD_FASTENER_CLEARANCE", "").strip()
+    if not value:
+        return 0.0
+    try:
+        return float(value)
+    except ValueError:
+        raise ValueError(
+            f"YAPCAD_FASTENER_CLEARANCE must be a number of millimetres, "
+            f"got {value!r}") from None
+
+
+def thread_limits(thread_data: dict, internal: bool = False,
+                  tolerance_position: float = DEFAULT_TOLERANCE_POSITION,
+                  clearance: Optional[float] = None) -> dict:
+    """The diameters a catalog thread is modelled at, in millimetres.
+
+    :param thread_data: a catalog thread record (``get_bolt_data(...)
+        ["thread"]``): nominal diameter, pitch and the tolerance class's
+        deviations.
+    :param tolerance_position: where in the class's tolerance zone, from 0
+        (maximum material: the largest bolt, the smallest nut) to 1
+        (minimum material).  Every value in between is within the class.
+    :param clearance: extra radial clearance for the fabrication process,
+        on top of the class: every radius of an external thread is reduced
+        by it and every radius of an internal thread increased.  ``None``
+        follows ``YAPCAD_FASTENER_CLEARANCE``.  A bolt and a nut each built
+        with clearance ``c`` have ``2 c`` more radial room between them and
+        ``c`` more measured square to the flanks.
+    :returns: ``major``, ``pitch`` and ``minor`` diameters, the
+        ``crest_flat`` and ``root_flat`` widths of the thread ridge, and the
+        ``clearance`` and ``tolerance_position`` used.
+
+    The flanks keep the basic 60 degree profile and are placed by the pitch
+    diameter.  An external thread's crest is cut back to its own major
+    diameter tolerance, which widens the crest flat; an internal thread's
+    crest (its minor diameter) likewise.  Roots follow the flanks.
+    """
+    t = float(tolerance_position)
+    if not 0.0 <= t <= 1.0:
+        raise ValueError(
+            f"tolerance_position must be between 0 and 1, got {t}")
+    c = default_clearance() if clearance is None else float(clearance)
+    if not math.isfinite(c):
+        raise ValueError("clearance must be a finite number of millimetres")
+
+    nominal = float(thread_data["nominal_diameter"])
+    pitch = float(thread_data["pitch"])
+    basic_pitch = thread_data.get("basic_pitch_diameter")
+    basic_minor = thread_data.get("basic_minor_diameter")
+    # 3H/8 and 5H/8 below the major diameter, per side.
+    if basic_pitch is None:
+        basic_pitch = nominal - 0.75 * _H * pitch
+    if basic_minor is None:
+        basic_minor = nominal - 1.25 * _H * pitch
+    tol = thread_data.get("tolerances") or {}
+
+    if internal:
+        low = float(tol.get("EI", 0.0))
+        pitch_tol = float(tol.get("TD2", 0.0))
+        crest_tol = float(tol.get("TD1", pitch_tol))
+        pitch_d = basic_pitch + low + t * pitch_tol + 2.0 * c
+        minor = basic_minor + low + t * crest_tol + 2.0 * c
+        # The root of an internal thread -- its major diameter -- has no
+        # upper limit; it follows the flanks, keeping the basic P/8 flat.
+        major = pitch_d + (nominal - basic_pitch)
+    else:
+        # ISO gives the upper deviation ``es`` (zero or negative); the
+        # unified catalog gives the same thing as a positive ``allowance``.
+        high = float(tol.get("es", -float(tol.get("allowance", 0.0))))
+        pitch_tol = float(tol.get("Td2", 0.0))
+        crest_tol = float(tol.get("Td", pitch_tol))
+        pitch_d = basic_pitch + high - t * pitch_tol - 2.0 * c
+        major = nominal + high - t * crest_tol - 2.0 * c
+        # The root follows the flanks, keeping the basic P/4 flat.
+        minor = pitch_d - (basic_pitch - basic_minor)
+
+    def ridge_width(diameter):
+        # The solid thread ridge is P/2 wide at the pitch diameter and
+        # narrows outward along 30 degree flanks.  For an internal thread
+        # this is the ridge of the *hole*, which is what gets modelled.
+        return pitch / 2.0 - (diameter - pitch_d) * _TAN_FLANK
+
+    crest_flat = ridge_width(major)
+    root_flat = pitch - ridge_width(minor)
+    if minor <= 0.0 or crest_flat <= 0.0 or root_flat <= 0.0 \
+            or major <= minor:
+        raise ValueError(
+            f"a clearance of {c} mm leaves no thread on a {nominal:g} mm "
+            f"thread of pitch {pitch:g} mm")
+    return {"major": major, "pitch": pitch_d, "minor": minor,
+            "crest_flat": crest_flat, "root_flat": root_flat,
+            "clearance": c, "tolerance_position": t}
+
+
+def _warn_thin_engagement(thread_data: dict, limits: dict,
+                          internal: bool) -> None:
+    """Say so when a clearance has used up most of the thread.
+
+    Mating threads overlap radially by 5H/8 at most.  A radial clearance
+    comes straight out of that, and on a small thread it does not take much:
+    an M4 has 0.38 mm of overlap in all.
+    """
+    if limits["clearance"] <= 0.0:
+        return
+    pitch = float(thread_data["pitch"])
+    basic = 0.625 * _H * pitch
+    nominal = float(thread_data["nominal_diameter"])
+    basic_minor = thread_data.get("basic_minor_diameter") \
+        or nominal - 1.25 * _H * pitch
+    # Against a mating part made to the basic profile.
+    if internal:
+        left = (nominal - limits["minor"]) / 2.0
+    else:
+        left = (limits["major"] - basic_minor) / 2.0
+    if left < _THIN_ENGAGEMENT * basic:
+        warnings.warn(
+            f"a clearance of {limits['clearance']:g} mm leaves "
+            f"{max(left, 0.0):.2f} mm of the {basic:.2f} mm of radial thread "
+            f"overlap a {nominal:g} mm thread of pitch {pitch:g} mm has; "
+            f"the thread will be weak or will not hold. Use a smaller "
+            f"clearance or a coarser thread.",
+            RuntimeWarning, stacklevel=4)
 
 
 def _make_profile_from_catalog(
@@ -26,67 +175,50 @@ def _make_profile_from_catalog(
     internal: bool = False,
     handedness: str = "right",
     starts: int = 1,
+    tolerance_position: float = DEFAULT_TOLERANCE_POSITION,
+    clearance: Optional[float] = None,
 ) -> ThreadProfile:
     """Create a ThreadProfile from catalog thread data.
 
-    Uses the tolerances from the catalog to adjust thread geometry.
+    The profile is the basic ISO 68-1 / ASME B1.1 one -- 60 degree flanks,
+    crest and root flats -- at the diameters :func:`thread_limits` gives for
+    the tolerance class, position and clearance.
+
+    A :class:`~yapcad.threadgen.ThreadProfile` describes a solid ridge: the
+    bolt's thread, or for an internal thread the ridge of the hole that is
+    cut from the nut.  Either way ``D_nominal`` is the ridge's crest
+    diameter, which is the major diameter.
     """
-    nominal_d = thread_data["nominal_diameter"]
-    pitch = thread_data["pitch"]
-    tolerances = thread_data.get("tolerances", {})
+    limits = thread_limits(thread_data, internal, tolerance_position,
+                           clearance)
+    _warn_thin_engagement(thread_data, limits, internal)
+    pitch = float(thread_data["pitch"])
+    return ThreadProfile(
+        D_nominal=limits["major"],
+        P_pitch=pitch,
+        thread_angle=60.0,
+        crest_flat_ratio=limits["crest_flat"] / pitch,
+        root_flat_ratio=limits["root_flat"] / pitch,
+        thread_depth_ratio=(limits["major"] - limits["minor"]) / 2.0 / pitch,
+        handedness=handedness,
+        starts=starts,
+        internal=internal,
+    )
 
-    # Determine if metric or unified based on presence of 'tpi'
-    # (Unified catalog stores tpi, metric stores pitch directly)
-    # Both catalogs store pitch in mm for consistency
 
-    # Get tolerance adjustments
-    if internal:
-        # Internal thread: apply EI (lower deviation, usually 0 for H position)
-        ei = tolerances.get("EI", 0.0)
-        # For internal threads, the minor diameter limit is what matters
-        # TD1 is the tolerance on minor diameter
-        td1 = tolerances.get("TD1", 0.0)
-
-        # Adjust nominal diameter for internal thread
-        # Basic internal thread has D (major) = nominal
-        # The actual cutting diameter accounts for allowance
-        adjusted_d = nominal_d + ei
-
-        profile = ThreadProfile(
-            D_nominal=adjusted_d,
-            P_pitch=pitch,
-            thread_angle=60.0,
-            crest_flat_ratio=1.0 / 8.0,
-            root_flat_ratio=1.0 / 8.0,  # Internal threads have smaller root flat
-            thread_depth_ratio=0.57,
-            handedness=handedness,
-            starts=starts,
-            internal=True,
-        )
-    else:
-        # External thread: apply es (upper deviation, negative for g position)
-        es = tolerances.get("es", 0.0)
-        # Td2 is pitch diameter tolerance, Td is major diameter tolerance
-        td2 = tolerances.get("Td2", 0.0)
-        td = tolerances.get("Td", 0.0)
-
-        # Adjust nominal diameter for external thread
-        # The es deviation is typically negative (undersized)
-        adjusted_d = nominal_d + es
-
-        profile = ThreadProfile(
-            D_nominal=adjusted_d,
-            P_pitch=pitch,
-            thread_angle=60.0,
-            crest_flat_ratio=1.0 / 8.0,
-            root_flat_ratio=1.0 / 4.0,  # External threads have larger root flat
-            thread_depth_ratio=0.57,
-            handedness=handedness,
-            starts=starts,
-            internal=False,
-        )
-
-    return profile
+def _fit_metadata(thread_data: dict, profile: ThreadProfile,
+                  tolerance_position: float,
+                  clearance: Optional[float]) -> dict:
+    """What a fastener's metadata says about how its thread was sized."""
+    return {
+        "tolerance_class": thread_data.get("tolerance_class"),
+        "tolerance_position": float(tolerance_position),
+        "clearance": (default_clearance() if clearance is None
+                      else float(clearance)),
+        "major_diameter": profile.D_nominal,
+        "minor_diameter": profile.D_nominal
+        - 2.0 * profile.thread_depth_ratio * profile.P_pitch,
+    }
 
 
 def _default_thread_length(shank_length: float, diameter: float) -> float:
@@ -121,6 +253,8 @@ def build_hex_bolt_from_catalog(
     catalog_path: Optional[Path] = None,
     representation: str = "mesh",
     simplify: Optional[bool] = None,
+    tolerance_position: float = DEFAULT_TOLERANCE_POSITION,
+    clearance: Optional[float] = None,
 ):
     """Build a hex bolt using catalog dimensions.
 
@@ -134,6 +268,11 @@ def build_hex_bolt_from_catalog(
         thread_arc_samples: Angular samples for thread surface
         thread_samples_per_pitch: Profile samples per pitch
         catalog_path: Optional custom catalog path
+        tolerance_position: Where in the tolerance class the thread is
+            made, 0 (largest bolt) to 1 (smallest); see
+            :func:`thread_limits`
+        clearance: Extra radial clearance in mm for the fabrication
+            process; ``None`` follows ``YAPCAD_FASTENER_CLEARANCE``
 
     Returns:
         yapCAD solid representing the bolt
@@ -155,7 +294,10 @@ def build_hex_bolt_from_catalog(
         internal=False,
         handedness="right",
         starts=starts,
+        tolerance_position=tolerance_position,
+        clearance=clearance,
     )
+    fit = _fit_metadata(thread_data, profile, tolerance_position, clearance)
 
     # Calculate thread length
     nominal_d = thread_data["nominal_diameter"]
@@ -179,18 +321,35 @@ def build_hex_bolt_from_catalog(
     )
 
     if representation == "sdf":
-        return _build_hex_bolt_sdf(profile, spec, simplify)
-    if representation != "mesh":
+        bolt = _build_hex_bolt_sdf(profile, spec, simplify)
+    elif representation != "mesh":
         raise ValueError(
             f"representation must be 'mesh' or 'sdf', got {representation!r}"
         )
-    return build_hex_cap_screw(profile, spec)
+    else:
+        bolt = build_hex_cap_screw(profile, spec)
+    _record_fit(bolt, "hex_cap_screw", fit)
+    return bolt
+
+
+def _record_fit(fastener, key, fit):
+    """Write how the thread was sized into the fastener's metadata, so a
+    part says what clearance it was made with."""
+    from yapcad.metadata import get_solid_metadata
+    meta = get_solid_metadata(fastener, create=True)
+    meta.setdefault(key, {})["thread_fit"] = fit
 
 
 def _fastener_cell(thread_spec):
-    """A cell size the thread's narrowest flat survives dual contouring at."""
-    return 0.9 * min(thread_spec.crest_flat_ratio,
-                     thread_spec.root_flat_ratio) * thread_spec.P_pitch
+    """A cell size the thread's narrowest flat survives dual contouring at.
+
+    Never finer than a flat of P/16: a clearance can leave a crest narrower
+    than that, and chasing it would cost a great deal of mesh for a sliver
+    no process reproduces.
+    """
+    narrowest = max(min(thread_spec.crest_flat_ratio,
+                        thread_spec.root_flat_ratio), 1.0 / 16.0)
+    return 0.9 * narrowest * thread_spec.P_pitch
 
 
 def _mesh_fastener(node, cell):
@@ -241,6 +400,8 @@ def build_hex_nut_from_catalog(
     catalog_path: Optional[Path] = None,
     representation: str = "mesh",
     simplify: Optional[bool] = None,
+    tolerance_position: float = DEFAULT_TOLERANCE_POSITION,
+    clearance: Optional[float] = None,
 ):
     """Build a hex nut using catalog dimensions.
 
@@ -253,6 +414,11 @@ def build_hex_nut_from_catalog(
         thread_arc_samples: Angular samples for thread surface
         thread_samples_per_pitch: Profile samples per pitch
         catalog_path: Optional custom catalog path
+        tolerance_position: Where in the tolerance class the thread is
+            made, 0 (smallest hole) to 1 (largest); see
+            :func:`thread_limits`
+        clearance: Extra radial clearance in mm for the fabrication
+            process; ``None`` follows ``YAPCAD_FASTENER_CLEARANCE``
 
     Returns:
         yapCAD solid representing the nut
@@ -274,7 +440,10 @@ def build_hex_nut_from_catalog(
         internal=True,
         handedness=handedness,
         starts=starts,
+        tolerance_position=tolerance_position,
+        clearance=clearance,
     )
+    fit = _fit_metadata(thread_data, profile, tolerance_position, clearance)
 
     # Build spec for legacy builder
     spec = HexNutSpec(
@@ -289,12 +458,15 @@ def build_hex_nut_from_catalog(
     )
 
     if representation == "sdf":
-        return _build_hex_nut_sdf(profile, spec, simplify)
-    if representation != "mesh":
+        nut = _build_hex_nut_sdf(profile, spec, simplify)
+    elif representation != "mesh":
         raise ValueError(
             f"representation must be 'mesh' or 'sdf', got {representation!r}"
         )
-    return build_hex_nut(profile, spec)
+    else:
+        nut = build_hex_nut(profile, spec)
+    _record_fit(nut, "hex_nut", fit)
+    return nut
 
 
 def _build_hex_nut_sdf(profile, spec, simplify=None):

@@ -5,6 +5,37 @@ Changelog
 Unreleased
 ==========
 
+- Fastener threads are modelled to the standard, and can be given a
+  clearance for the process that makes them.  A printed M4 to M10 bolt
+  would barely enter its nut, and the model was why: the bolt's flanks
+  were at 28.7 degrees and the nut's at 33.3, both parts sat at the
+  maximum material limit of their class, and the 6g and 6H tolerances in
+  the metric catalog were not ISO 965's.  A bolt and its nut were 7 to 10
+  microns apart at the closest point.
+
+  Threads now have the ISO 68-1 basic profile -- 60 degree flanks, crest
+  and root flats -- at diameters taken from the tolerance class.
+  ``tolerance_position`` says where in the class, from 0 (maximum
+  material) to 1 (minimum); the default 0.5 is the middle, which is what a
+  part made to the class looks like.  The catalog's 6g and 6H tolerances
+  are corrected against the published ISO 965-2 limits of size, which the
+  two ends of the range now reproduce for M3 to M24.  The unified
+  catalog's allowance, which was being read as zero, is applied.
+
+  ``clearance`` (``metric_hex_bolt``, ``metric_hex_nut``, the unified pair,
+  and the same four DSL builtins) adds radial room for the process on top
+  of the class: a bolt's thread is made that much smaller in radius and a
+  nut's that much larger.  ``YAPCAD_FASTENER_CLEARANCE`` sets it for
+  everything built without one.  An M6 pair is 0.04 mm apart at the
+  closest point by default and 0.14 mm with a clearance of 0.1 on each
+  part.  A clearance that uses up more than half a thread's depth draws a
+  warning.  ``yapcad.fasteners.thread_limits`` reports the diameters a
+  thread will be made at, and a fastener's metadata records them.
+
+  **Every catalog fastener changes shape.**  Bolts are a little smaller
+  and nuts a little larger than before, by 0.03 to 0.2 mm on diameter for
+  M4 to M10 depending on which diameter.
+
 - ``manifold_defects`` now also counts **pinched** vertices: two sheets of
   the surface meeting at a single vertex, where every edge is used twice,
   so no edge count saw them.  The result dict gains a ``"pinched"`` key.
