@@ -650,20 +650,52 @@ sun_gear_with_hub(
 
 # Metric hex bolt per ISO 4014/4017 (head up, threads at bottom)
 # Size examples: "M3", "M4", "M5", "M6", "M8", "M10", "M12", "M14", "M16", "M20", "M24"
-metric_hex_bolt(size: string, length: float) -> solid
+metric_hex_bolt(size: string, length: float, clearance: float = unset) -> solid
 
 # Metric hex nut per ISO 4032
-metric_hex_nut(size: string) -> solid
+metric_hex_nut(size: string, clearance: float = unset) -> solid
 
 # Unified (UNC) hex bolt per ASME B18.2.1
 # Size examples: "#4-40", "#6-32", "#8-32", "#10-24", "#12-24",
 #                "1/4-20", "5/16-18", "3/8-16", "1/2-13", "5/8-11", "3/4-10", "1-8"
 # Length is in inches (converted to mm internally)
-unified_hex_bolt(size: string, length: float) -> solid
+unified_hex_bolt(size: string, length: float, clearance: float = unset) -> solid
 
 # Unified hex nut per ASME B18.2.2
-unified_hex_nut(size: string) -> solid
+unified_hex_nut(size: string, clearance: float = unset) -> solid
 ```
+
+**Thread fit.** Threads are modelled to their tolerance class (6g bolts,
+6H nuts; 2A and 2B for unified), at the middle of the class, with the
+standard 60 degree profile, **plus a clearance of 0.1 mm by default**.
+The class alone is the right part for a machined thread and too tight for
+most additive processes, which add material to every surface; the default
+clearance is there for those.
+
+> **Machined parts: pass `clearance=0`** (or set
+> `YAPCAD_FASTENER_CLEARANCE=0`). The default 0.1 mm is an allowance for
+> printing. A thread cut to it would be loose, and outside its tolerance
+> class.
+
+`clearance` is extra radial room in millimetres for the process: a bolt's
+thread is made that much smaller in radius and a nut's that much larger,
+like a slicer's horizontal compensation applied to the thread alone. A
+bolt and a nut each made with clearance `c` have `2c` more room radially
+and `c` more square to the flanks.
+
+```python
+bolt: solid = metric_hex_bolt("M8", 30.0, 0.1)
+nut: solid = metric_hex_nut("M8", clearance=0.1)
+```
+
+Left out, the clearance is 0.1 mm, or a tenth of the pitch on threads
+finer than 1 mm (0.07 mm on an M4, 0.05 mm on an M3), so that it does not
+use up a small thread. `YAPCAD_FASTENER_CLEARANCE` (millimetres) replaces
+that default, and is used as it stands: set it once to fit every fastener
+in a design to a printer, or to 0 for machining, without editing the
+design. Clearance comes out of the thread's depth, which on a small thread
+is not much -- an M4 has 0.38 mm of radial overlap in all -- so a
+clearance that leaves less than half of it draws a warning.
 
 **Primitive Positioning Summary:**
 

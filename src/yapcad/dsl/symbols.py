@@ -572,20 +572,26 @@ class SymbolTable:
         self._register_builtin("metric_hex_bolt", [
             ("size", STRING, None),           # e.g., "M8", "M10"
             ("length", FLOAT, None),          # shank length in mm
+            # Extra radial thread clearance in mm for the fabrication
+            # process; omitted, YAPCAD_FASTENER_CLEARANCE decides.
+            ("clearance", FLOAT, "optional"),
         ], SOLID)
 
         self._register_builtin("metric_hex_nut", [
             ("size", STRING, None),           # e.g., "M8", "M10"
+            ("clearance", FLOAT, "optional"),
         ], SOLID)
 
         # Unified fasteners (ASME B18.2.1 bolts, ASME B18.2.2 nuts)
         self._register_builtin("unified_hex_bolt", [
             ("size", STRING, None),           # e.g., "1/4-20", "1/2-13"
             ("length", FLOAT, None),          # shank length in inches
+            ("clearance", FLOAT, "optional"),  # mm, as for the metric ones
         ], SOLID)
 
         self._register_builtin("unified_hex_nut", [
             ("size", STRING, None),           # e.g., "1/4-20", "1/2-13"
+            ("clearance", FLOAT, "optional"),
         ], SOLID)
 
         # Text solid generation - 3D extruded text

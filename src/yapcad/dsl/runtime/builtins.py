@@ -2640,12 +2640,22 @@ class BuiltinRegistry:
     def _register_fastener_functions(self) -> None:
         """Register fastener generation builtins."""
 
-        def _metric_hex_bolt(size: Value, length: Value) -> Value:
+        def _clearance(value) -> dict:
+            """The builders' ``clearance`` keyword for an optional DSL
+            argument: nothing when it was left out, so the process-wide
+            default (``YAPCAD_FASTENER_CLEARANCE``) applies."""
+            return {} if value is None else {"clearance": float(value.data)}
+
+        def _metric_hex_bolt(size: Value, length: Value,
+                             clearance: Value = None) -> Value:
             """Create a metric hex bolt (ISO 4014/4017).
 
             Args:
                 size: Thread size designation (e.g., "M8", "M10")
                 length: Total shank length in mm
+                clearance: Optional extra radial thread clearance in mm
+                    for the fabrication process (see
+                    yapcad.fasteners.metric_hex_bolt)
 
             Returns:
                 yapCAD solid representing the bolt
@@ -2653,10 +2663,10 @@ class BuiltinRegistry:
             from yapcad.dsl.runtime import representation
             from yapcad.fasteners import metric_hex_bolt
             return solid_val(metric_hex_bolt(
-                size.data, length.data,
+                size.data, length.data, **_clearance(clearance),
                 **representation.fastener_kwargs()))
 
-        def _metric_hex_nut(size: Value) -> Value:
+        def _metric_hex_nut(size: Value, clearance: Value = None) -> Value:
             """Create a metric hex nut (ISO 4032).
 
             Args:
@@ -2668,9 +2678,11 @@ class BuiltinRegistry:
             from yapcad.dsl.runtime import representation
             from yapcad.fasteners import metric_hex_nut
             return solid_val(metric_hex_nut(
-                size.data, **representation.fastener_kwargs()))
+                size.data, **_clearance(clearance),
+                **representation.fastener_kwargs()))
 
-        def _unified_hex_bolt(size: Value, length: Value) -> Value:
+        def _unified_hex_bolt(size: Value, length: Value,
+                              clearance: Value = None) -> Value:
             """Create a unified (UNC/UNF) hex bolt (ASME B18.2.1).
 
             Args:
@@ -2683,10 +2695,10 @@ class BuiltinRegistry:
             from yapcad.dsl.runtime import representation
             from yapcad.fasteners import unified_hex_bolt
             return solid_val(unified_hex_bolt(
-                size.data, length.data,
+                size.data, length.data, **_clearance(clearance),
                 **representation.fastener_kwargs()))
 
-        def _unified_hex_nut(size: Value) -> Value:
+        def _unified_hex_nut(size: Value, clearance: Value = None) -> Value:
             """Create a unified (UNC/UNF) hex nut (ASME B18.2.2).
 
             Args:
@@ -2698,7 +2710,8 @@ class BuiltinRegistry:
             from yapcad.dsl.runtime import representation
             from yapcad.fasteners import unified_hex_nut
             return solid_val(unified_hex_nut(
-                size.data, **representation.fastener_kwargs()))
+                size.data, **_clearance(clearance),
+                **representation.fastener_kwargs()))
 
         self.register(BuiltinFunction(
             "metric_hex_bolt",

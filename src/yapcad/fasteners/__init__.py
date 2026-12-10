@@ -46,6 +46,7 @@ from .catalog import (
 )
 
 # Re-export legacy API for backward compatibility
+from .builders import DEFAULT_CLEARANCE, default_clearance, thread_limits
 from yapcad.fasteners_legacy import (
     HexCapScrewSpec,
     HexNutSpec,
@@ -73,6 +74,10 @@ __all__ = [
     "get_bolt_data",
     "get_nut_data",
     "clear_cache",
+    # How a thread is sized within its class, and for a process
+    "thread_limits",
+    "default_clearance",
+    "DEFAULT_CLEARANCE",
     # New catalog-based constructors
     "metric_hex_bolt",
     "metric_hex_nut",
@@ -104,6 +109,8 @@ def metric_hex_bolt(
     catalog_path: Optional[Path] = None,
     representation: str = "mesh",
     simplify: Optional[bool] = None,
+    tolerance_position: float = 0.5,
+    clearance: Optional[float] = None,
 ):
     """Create a metric hex bolt per ISO 4014/4017.
 
@@ -119,6 +126,19 @@ def metric_hex_bolt(
         catalog_path: Optional path to custom catalog YAML file
         representation: ``"mesh"`` (default) or ``"sdf"`` for a closed,
             SDF-authored bolt; see :func:`metric_hex_nut`
+
+        tolerance_position: Where in the tolerance class's zone the thread
+            is made, from 0 (maximum material: the tightest part the class
+            allows) to 1 (minimum material). The default 0.5 is a part made
+            to the middle of the class.
+        clearance: Extra radial clearance in mm for the fabrication
+            process, on top of the class: a bolt's thread is made that much
+            smaller in radius and a nut's that much larger. ``None`` (the
+            default) is 0.1 mm, or a tenth of the pitch on threads finer
+            than 1 mm, which suits a printed part;
+            ``YAPCAD_FASTENER_CLEARANCE`` replaces that default. **For a
+            part that will be machined, pass 0**: the thread is then the
+            standard's, with no allowance for the process.
 
     Returns:
         yapCAD solid representing the hex bolt
@@ -145,6 +165,8 @@ def metric_hex_bolt(
         catalog_path=catalog_path,
         representation=representation,
         simplify=simplify,
+        tolerance_position=tolerance_position,
+        clearance=clearance,
     )
 
 
@@ -159,6 +181,8 @@ def metric_hex_nut(
     catalog_path: Optional[Path] = None,
     representation: str = "mesh",
     simplify: Optional[bool] = None,
+    tolerance_position: float = 0.5,
+    clearance: Optional[float] = None,
 ):
     """Create a metric hex nut per ISO 4032.
 
@@ -177,6 +201,19 @@ def metric_hex_nut(
         simplify: with ``representation="sdf"``, whether to simplify the
             mesh against the field; by default yes, unless
             ``YAPCAD_SDF_SIMPLIFY=0``
+
+        tolerance_position: Where in the tolerance class's zone the thread
+            is made, from 0 (maximum material: the tightest part the class
+            allows) to 1 (minimum material). The default 0.5 is a part made
+            to the middle of the class.
+        clearance: Extra radial clearance in mm for the fabrication
+            process, on top of the class: a bolt's thread is made that much
+            smaller in radius and a nut's that much larger. ``None`` (the
+            default) is 0.1 mm, or a tenth of the pitch on threads finer
+            than 1 mm, which suits a printed part;
+            ``YAPCAD_FASTENER_CLEARANCE`` replaces that default. **For a
+            part that will be machined, pass 0**: the thread is then the
+            standard's, with no allowance for the process.
 
     Returns:
         yapCAD solid representing the hex nut
@@ -201,6 +238,8 @@ def metric_hex_nut(
         catalog_path=catalog_path,
         representation=representation,
         simplify=simplify,
+        tolerance_position=tolerance_position,
+        clearance=clearance,
     )
 
 
@@ -216,6 +255,8 @@ def unified_hex_bolt(
     catalog_path: Optional[Path] = None,
     representation: str = "mesh",
     simplify: Optional[bool] = None,
+    tolerance_position: float = 0.5,
+    clearance: Optional[float] = None,
 ):
     """Create a unified (UNC/UNF) hex bolt per ASME B18.2.1.
 
@@ -231,6 +272,19 @@ def unified_hex_bolt(
         catalog_path: Optional path to custom catalog YAML file
         representation: ``"mesh"`` (default) or ``"sdf"`` for a closed,
             SDF-authored bolt; see :func:`metric_hex_nut`
+
+        tolerance_position: Where in the tolerance class's zone the thread
+            is made, from 0 (maximum material: the tightest part the class
+            allows) to 1 (minimum material). The default 0.5 is a part made
+            to the middle of the class.
+        clearance: Extra radial clearance in mm for the fabrication
+            process, on top of the class: a bolt's thread is made that much
+            smaller in radius and a nut's that much larger. ``None`` (the
+            default) is 0.1 mm, or a tenth of the pitch on threads finer
+            than 1 mm, which suits a printed part;
+            ``YAPCAD_FASTENER_CLEARANCE`` replaces that default. **For a
+            part that will be machined, pass 0**: the thread is then the
+            standard's, with no allowance for the process.
 
     Returns:
         yapCAD solid representing the hex bolt
@@ -260,6 +314,8 @@ def unified_hex_bolt(
         catalog_path=catalog_path,
         representation=representation,
         simplify=simplify,
+        tolerance_position=tolerance_position,
+        clearance=clearance,
     )
 
 
@@ -274,6 +330,8 @@ def unified_hex_nut(
     catalog_path: Optional[Path] = None,
     representation: str = "mesh",
     simplify: Optional[bool] = None,
+    tolerance_position: float = 0.5,
+    clearance: Optional[float] = None,
 ):
     """Create a unified (UNC/UNF) hex nut per ASME B18.2.2.
 
@@ -292,6 +350,19 @@ def unified_hex_nut(
         simplify: with ``representation="sdf"``, whether to simplify the
             mesh against the field; by default yes, unless
             ``YAPCAD_SDF_SIMPLIFY=0``
+
+        tolerance_position: Where in the tolerance class's zone the thread
+            is made, from 0 (maximum material: the tightest part the class
+            allows) to 1 (minimum material). The default 0.5 is a part made
+            to the middle of the class.
+        clearance: Extra radial clearance in mm for the fabrication
+            process, on top of the class: a bolt's thread is made that much
+            smaller in radius and a nut's that much larger. ``None`` (the
+            default) is 0.1 mm, or a tenth of the pitch on threads finer
+            than 1 mm, which suits a printed part;
+            ``YAPCAD_FASTENER_CLEARANCE`` replaces that default. **For a
+            part that will be machined, pass 0**: the thread is then the
+            standard's, with no allowance for the process.
 
     Returns:
         yapCAD solid representing the hex nut
@@ -316,4 +387,6 @@ def unified_hex_nut(
         catalog_path=catalog_path,
         representation=representation,
         simplify=simplify,
+        tolerance_position=tolerance_position,
+        clearance=clearance,
     )

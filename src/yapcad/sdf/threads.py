@@ -18,8 +18,14 @@ dimensions.  A nut is a hexagonal prism minus an internal thread; a bolt is
 an external thread from its tip at ``z = 0`` to the thread length, then a
 plain shank, a washer face and a hex head -- both placed as
 :mod:`yapcad.fasteners_legacy` places them, axis +z, flats parallel to the
-x axis.  The legacy meshes taper their threads out over the last fifth of
-a lead at each end; the fields end them square.
+x axis.
+
+The legacy meshes run their threads out over the last fifth of a lead at
+each end (:func:`yapcad.threadgen.sample_thread_profile`): a bolt's thread
+sinks to its root at the tip and rises to its crest at the shank, and a
+nut's bore opens to a countersink at each face.  ``thread``'s ``ends``
+gives a field the same run-out, and ``hex_nut`` and ``hex_bolt`` use it
+unless asked for ``thread_ends="square"``.
 """
 
 import math
@@ -57,6 +63,15 @@ def _analyze_thread(params, _children):
     # the guard radius.
     radial = 1.0 + (r_max - r_min) / guard
     angular = lead / (2.0 * math.pi * guard)
+    ends = params.get("ends")
+    if ends is not None:
+        # In a run-out the profile's radii move with z: by no more than
+        # the profile's own extent, and the gap to the radius it runs out
+        # to, over the run's length.
+        _, _, run, r0, r1 = ends
+        reach = max(abs(t - r) for t in (r0, r1) for r in (r_min, r_max))
+        angular += (0.5 * params["pitch"] + reach) / run
+        r_max = max(r_max, r0, r1)
     return FieldProps(
         exact=False,
         lipschitz=math.sqrt(radial ** 2 + angular ** 2),
@@ -91,11 +106,29 @@ def _eval_thread(params, p, _children, _ev):
     theta = np.arctan2(p[:, 1], p[:, 0])
     u = np.mod(p[:, 2] - hand * lead * theta / (2.0 * math.pi), pitch)
     rr = np.maximum(r, guard)
+    ends = params.get("ends")
+    blend = None
+    if ends is not None:
+        # A run-out moves every radius of the profile toward one radius:
+        # R' = b R + (1 - b) T, with b falling from 1 to 0 over the run.
+        # Measure in the profile's own frame and scale the distance back.
+        z0, z1, run, r0, r1 = ends
+        z = p[:, 2]
+        low = z < z0 + run
+        high = ~low & (z > z1 - run)
+        blend = np.ones(len(z))
+        blend[low] = np.clip((z[low] - z0) / run, 0.0, 1.0)
+        blend[high] = np.clip((z1 - z[high]) / run, 0.0, 1.0)
+        toward = np.where(low, r0, r1)
+        scale = np.maximum(blend, 1e-9)
+        rr = toward + (rr - toward) / scale
     # Unsigned (u, r) distance to the profile; the sign is which side of
     # the graph r = R(u) the point lies.
     d2, _ = _segment_field(u, rr, *_period_segments(profile, pitch))
     radius_at_u = np.interp(u, prof[:, 0], prof[:, 1])
     d = np.where(rr < radius_at_u, -1.0, 1.0) * np.sqrt(d2)
+    if blend is not None:
+        d = d * scale
 
     # Inside the guard radius, blend toward a value with no angular
     # dependence, reaching it on the axis: continuous at the guard radius,
@@ -117,13 +150,18 @@ register(NodeSpec(
 ))
 
 
-def thread(profile, pitch, starts=1, hand="right"):
+def thread(profile, pitch, starts=1, hand="right", ends=None):
     """An infinite helical thread about the z axis.
 
     :param profile: ``(u, r)`` points over one pitch, ``u`` from 0 to
         ``pitch`` and ``R(0) == R(pitch)``; see :func:`thread_profile`.
     :param starts: thread starts; the lead is ``starts * pitch``.
     :param hand: ``"right"`` or ``"left"``.
+    :param ends: ``(z0, z1, run, r0, r1)`` to run the thread out at each
+        end as the legacy meshes do: over ``run`` above ``z0`` every
+        radius of the profile moves to ``r0``, and over ``run`` below
+        ``z1`` to ``r1``.  Outside ``z0 .. z1`` the field is a cylinder of
+        that radius.  ``None`` leaves the thread running on for ever.
     """
     try:
         prof = [(float(u), float(r)) for u, r in profile]
@@ -144,8 +182,40 @@ def thread(profile, pitch, starts=1, hand="right"):
         raise SdfError("thread: profile u must not decrease")
     if prof[0][1] != prof[-1][1] or min(r for _, r in prof) <= 0.0:
         raise SdfError("thread: profile must be periodic and off the axis")
-    return make_node("thread", {"profile": prof, "pitch": pitch,
-                                "starts": starts, "hand": hand})
+    params = {"profile": prof, "pitch": pitch, "starts": starts,
+              "hand": hand}
+    if ends is not None:
+        try:
+            z0, z1, run, r0, r1 = (float(v) for v in ends)
+        except (TypeError, ValueError):
+            raise SdfError("thread: ends must be (z0, z1, run, r0, r1)") \
+                from None
+        if not all(math.isfinite(v) for v in (z0, z1, run, r0, r1)) or \
+                run <= 0.0 or z1 <= z0 or min(r0, r1) <= 0.0:
+            raise SdfError("thread: ends need z1 > z0, a positive run and "
+                           "positive radii")
+        params["ends"] = (z0, z1, run, r0, r1)
+    return make_node("thread", params)
+
+
+#: The share of a lead a fastener's thread runs out over at each end, as
+#: :func:`yapcad.threadgen.sample_thread_profile` has it.
+RUN_OUT = 0.2
+
+
+def _run_out(p, z0, z1, internal):
+    """``thread``'s ``ends`` for a fastener's thread, or ``None`` for one
+    built before the fields had a run-out, or asked to end square."""
+    if p.get("thread_ends") != "taper":
+        return None
+    crest = p["diameter"] / 2.0
+    depth = p["thread_depth_ratio"] * p["pitch"]
+    run = RUN_OUT * p["pitch"] * p["starts"]
+    if internal:
+        # The bore opens out at both faces.
+        return (z0, z1, run, crest + depth, crest + depth)
+    # A bolt's thread sinks to its root at the tip and fills at the shank.
+    return (z0, z1, run, max(crest - depth, 0.0), crest)
 
 
 def thread_profile(thread_spec):
@@ -193,7 +263,8 @@ def _nut_tree(items):
                          thread_depth_ratio=p["thread_depth_ratio"],
                          internal=True)
     hole = thread(thread_profile(spec), p["pitch"], starts=p["starts"],
-                  hand=p["hand"])
+                  hand=p["hand"],
+                  ends=_run_out(p, 0.0, p["thickness"], internal=True))
     return subtract(body, hole)
 
 
@@ -214,9 +285,21 @@ register(NodeSpec(
 ))
 
 
-def hex_nut(thread_spec, width_flat, thickness):
+def _thread_ends(name, thread_ends):
+    if thread_ends not in ("taper", "square"):
+        raise SdfError(f"{name}: thread_ends must be 'taper' or 'square'")
+    # A node without the key is one recorded before the fields had a
+    # run-out, and still means a square end.
+    return {"thread_ends": "taper"} if thread_ends == "taper" else {}
+
+
+def hex_nut(thread_spec, width_flat, thickness, thread_ends="taper"):
     """A hex nut with an internal thread from a
-    :class:`yapcad.threadgen.ThreadProfile`."""
+    :class:`yapcad.threadgen.ThreadProfile`.
+
+    :param thread_ends: ``"taper"`` runs the thread out at each face as the
+        mesh builders do; ``"square"`` ends it at full depth.
+    """
     try:
         wf, t = float(width_flat), float(thickness)
     except (TypeError, ValueError):
@@ -239,6 +322,7 @@ def hex_nut(thread_spec, width_flat, thickness):
         "root_flat_ratio": float(thread_spec.root_flat_ratio),
         "thread_depth_ratio": float(thread_spec.thread_depth_ratio),
     }
+    params.update(_thread_ends("hex_nut", thread_ends))
     return make_node("hex_nut", params)
 
 
@@ -274,7 +358,8 @@ def _bolt_tree(items):
     radius = p["diameter"] / 2.0
     lt, ls = p["thread_length"], p["shank_length"]
     parts = [intersect(thread(thread_profile(spec), p["pitch"],
-                              starts=p["starts"], hand=p["hand"]),
+                              starts=p["starts"], hand=p["hand"],
+                              ends=_run_out(p, 0.0, lt, internal=False)),
                        _slab(radius, 0.0, lt))]
     if ls > lt:
         parts.append(_rod(p["shank_diameter"] / 2.0, lt, ls))
@@ -308,10 +393,14 @@ register(NodeSpec(
 
 def hex_bolt(thread_spec, thread_length, shank_length, head_height,
              head_flat, washer_thickness=0.5, washer_diameter=None,
-             shank_diameter=None):
+             shank_diameter=None, thread_ends="taper"):
     """A hex bolt with an external thread from a
     :class:`yapcad.threadgen.ThreadProfile`; dimensions as
-    :class:`yapcad.fasteners_legacy.HexCapScrewSpec` names them."""
+    :class:`yapcad.fasteners_legacy.HexCapScrewSpec` names them.
+
+    :param thread_ends: ``"taper"`` runs the thread out at the tip and the
+        shank as the mesh builders do; ``"square"`` ends it at full depth.
+    """
     try:
         values = [float(v) for v in (thread_length, shank_length,
                                      head_height, head_flat,
@@ -343,4 +432,5 @@ def hex_bolt(thread_spec, thread_length, shank_length, head_height,
         "root_flat_ratio": float(thread_spec.root_flat_ratio),
         "thread_depth_ratio": float(thread_spec.thread_depth_ratio),
     }
+    params.update(_thread_ends("hex_bolt", thread_ends))
     return make_node("hex_bolt", params)

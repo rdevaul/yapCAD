@@ -5,6 +5,61 @@ Changelog
 Unreleased
 ==========
 
+- Fastener threads are modelled to the standard, and can be given a
+  clearance for the process that makes them.  A printed M4 to M10 bolt
+  would barely enter its nut, and the model was why: the bolt's flanks
+  were at 28.7 degrees and the nut's at 33.3, both parts sat at the
+  maximum material limit of their class, and the 6g and 6H tolerances in
+  the metric catalog were not ISO 965's.  A bolt and its nut were 7 to 10
+  microns apart at the closest point.
+
+  Threads now have the ISO 68-1 basic profile -- 60 degree flanks, crest
+  and root flats -- at diameters taken from the tolerance class.
+  ``tolerance_position`` says where in the class, from 0 (maximum
+  material) to 1 (minimum); the default 0.5 is the middle, which is what a
+  part made to the class looks like.  The catalog's 6g and 6H tolerances
+  are corrected against the published ISO 965-2 limits of size, which the
+  two ends of the range now reproduce for M3 to M24.
+
+  The unified catalog's tolerances were not ASME B1.1's either: its 2A
+  allowances were about twice the standard's, its pitch diameter
+  tolerances about one and a half times, and its nuts' minor diameter
+  tolerances about six tenths, while the allowance itself was being read
+  as zero.  The 2A, 3A, 2B and 3B entries are corrected against the
+  published limits of size, which the two ends of the range now reproduce
+  for #4-40 to 1-8, and the allowance is applied.
+
+  The ``#8-32``, ``1/4-20`` and ``5/8-11`` nuts could not be built with
+  ``representation="sdf"``: on some lattices the mesh came back open at
+  the hex's corners.  The fastener builders now try the neighbouring
+  lattices, and every catalog nut meshes closed.
+
+  A fastener is now the same part in either representation.  The mesh
+  builders run a thread out over the last fifth of a lead at each end --
+  a bolt's thread sinks to its root at the tip, a nut's bore opens to a
+  countersink at each face -- and the fields ended theirs square, so the
+  two differed by up to 0.2 mm there.  ``yapcad.sdf.threads.thread`` takes
+  the run-out as ``ends``, and ``hex_nut`` and ``hex_bolt`` use it unless
+  given ``thread_ends="square"``.  A node recorded before this still
+  means a square end.
+
+  ``clearance`` (``metric_hex_bolt``, ``metric_hex_nut``, the unified pair,
+  and the same four DSL builtins) adds radial room for the process on top
+  of the class: a bolt's thread is made that much smaller in radius and a
+  nut's that much larger.  **It defaults to 0.1 mm**, or a tenth of the
+  pitch on threads finer than 1 mm, which suits a printed part; **pass
+  ``clearance=0`` for a part that will be machined.**
+  ``YAPCAD_FASTENER_CLEARANCE`` replaces the default for everything built
+  without one.  An M6 pair is 0.04 mm apart at the
+  closest point with no clearance and 0.14 mm with the default.  A clearance 
+  that uses up more than half a thread's depth draws a
+  warning.  ``yapcad.fasteners.thread_limits`` reports the diameters a
+  thread will be made at, and a fastener's metadata records them.
+
+  **Every catalog fastener changes shape.**  Bolts are a little smaller
+  and nuts a little larger than before, by 0.03 to 0.2 mm on diameter for
+  M4 to M10 depending on which diameter.
+  
 - ``to_solid(thin=...)`` finds walls and gaps thinner than a cell that the
   lattice passed over (``yapcad.sdf.thin``).  Such a wall comes out full
   of holes, a thin tube in pieces, and parts either side of a narrow gap
