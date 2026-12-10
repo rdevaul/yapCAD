@@ -105,7 +105,7 @@ def to_solid(node, resolution=64, bounds=None, padding=None, chunk=32,
              brep=False, cell_mm=None, refine=True,
              refine_limit=MAX_RESOLUTION, defer=None, sampling="auto",
              adaptive=False, levels=ADAPTIVE_LEVELS,
-             tolerance=ADAPTIVE_TOLERANCE):
+             tolerance=ADAPTIVE_TOLERANCE, thin="ignore"):
     """Mesh ``node`` and return it as a yapCAD solid.
 
     :param resolution: cells across the longest axis; the dominant quality
@@ -144,6 +144,18 @@ def to_solid(node, resolution=64, bounds=None, padding=None, chunk=32,
     :param levels: with ``adaptive``, how many times a cell may double.
     :param tolerance: with ``adaptive``, how far a triangle may stray from
         the surface where cells merged, as a fraction of the finest cell.
+    :param thin: what to do about walls and gaps thinner than a cell that
+        the lattice passed over (:mod:`yapcad.sdf.thin`).  The mesh still
+        comes out closed and manifold, so the manifold check cannot see
+        them, but it is the wrong shape: a thin wall full of holes, a thin
+        tube in pieces, two parts fused across a narrow clearance.
+        ``"ignore"``, the default, does not look.  ``"warn"`` looks and
+        warns.  ``"refine"`` halves the cell and meshes again while any
+        are found, up to ``refine_limit`` cells across, and warns with the
+        cell it settled on; if some remain even there it warns and keeps
+        that mesh.  The rounding every sharp edge gets is not counted, so
+        a part with no thin features does not refine.  Looking costs a few
+        field evaluations per edge near the surface.
     :param backend: what evaluates the field: ``"numpy"``, ``"numba"`` or
         ``"auto"``.  ``None`` follows ``YAPCAD_SDF_BACKEND``, which is
         ``auto`` unless set; see :func:`yapcad.sdf.evaluate.mesh_backend`.
@@ -174,6 +186,9 @@ def to_solid(node, resolution=64, bounds=None, padding=None, chunk=32,
     """
     if brep not in (False, True, "auto"):
         raise SdfError(f"brep must be True, False or 'auto', got {brep!r}")
+    if thin not in THIN_MODES:
+        raise SdfError(
+            f"thin must be 'ignore', 'warn' or 'refine', got {thin!r}")
 
     region = node.bounds if bounds is None else bounds
     start = _cells_across(region, resolution, cell_mm)
@@ -188,7 +203,7 @@ def to_solid(node, resolution=64, bounds=None, padding=None, chunk=32,
             )
         return _deferred_solid(node, start, bounds, padding, metadata,
                                _adaptive_plan(adaptive, levels, tolerance,
-                                              start))
+                                              start), thin)
 
     backend = mesh_backend(node, backend)
     replayed = _replay(node, brep)
@@ -228,12 +243,17 @@ def to_solid(node, resolution=64, bounds=None, padding=None, chunk=32,
         what :func:`~yapcad.sdf.contour.proves_empty` is for.
         """
         surfaces, absent = [], []
+        missed.clear()
         for body, body_bounds, body_cells in plan_for(cells):
+            found = {} if thin != "ignore" else None
             mesh = dual_contour(body, resolution=body_cells,
                                 bounds=body_bounds, padding=padding,
                                 chunk=chunk, prune=prune, backend=backend,
                                 sampling=sampling, adaptive=adaptive,
-                                levels=levels, tolerance=tolerance)
+                                levels=levels, tolerance=tolerance,
+                                diagnostics=found)
+            if found and (found["missed"].walls or found["missed"].gaps):
+                missed.append(found["missed"])
             if len(mesh.triangles) == 0:
                 absent.append((body, body_bounds, body_cells))
                 continue
@@ -258,6 +278,7 @@ def to_solid(node, resolution=64, bounds=None, padding=None, chunk=32,
 
     cells = start
     reason = None
+    missed = []
     while True:
         try:
             surfaces, absent = attempt(cells)
@@ -265,23 +286,33 @@ def to_solid(node, resolution=64, bounds=None, padding=None, chunk=32,
             failure = exc
         else:
             failure = None
-            missed = [item for item in absent
-                      if not proves_empty(item[0], resolution=item[2],
-                                          bounds=item[1], padding=padding,
-                                          chunk=chunk, backend=backend)]
-            if missed:
-                failure = missed
+            empty = [item for item in absent
+                     if not proves_empty(item[0], resolution=item[2],
+                                         bounds=item[1], padding=padding,
+                                         chunk=chunk, backend=backend)]
+            if empty:
+                failure = empty
+            elif missed and thin == "refine":
+                failure = ThinFeatures(missed)
         if failure is None:
+            break
+        nxt = min(2 * cells, limit)
+        if isinstance(failure, ThinFeatures) and (not refine or
+                                                  nxt == cells):
+            # The mesh is usable, only coarse for its thinnest parts.
             break
         if reason is None:
             reason = failure
-        nxt = min(2 * cells, limit)
         if not refine or nxt == cells:
             raise _exhausted(failure, region, start, cells, refine)
         cells = nxt
 
     if cells != start:
         warnings.warn(_refined(reason, region, start, cells, surfaces),
+                      RuntimeWarning, stacklevel=2)
+    if missed:
+        warnings.warn(_thin_warning(missed, region, cells, thin, refine,
+                                    limit),
                       RuntimeWarning, stacklevel=2)
     meshing = {
         "method": "dual-contouring",
@@ -342,7 +373,8 @@ def adaptive_from_plan(plan):
             "tolerance": float(adaptive["tolerance"])}
 
 
-def _deferred_solid(node, cells, bounds, padding, metadata, adaptive=None):
+def _deferred_solid(node, cells, bounds, padding, metadata, adaptive=None,
+                    thin="ignore"):
     """A solid that carries the field and the plan, and no triangles.
 
     The plan is recorded in cells across the longest axis rather than as a
@@ -353,6 +385,10 @@ def _deferred_solid(node, cells, bounds, padding, metadata, adaptive=None):
     meshing = {"method": DEFERRED, "resolution": int(cells)}
     if adaptive:
         meshing["adaptive"] = adaptive
+    # The plan only: a mesh records the resolution it was made at, which
+    # reproduces it without looking again.
+    if thin != "ignore":
+        meshing["thin"] = thin
     if padding is not None:
         meshing["padding"] = float(padding)
     if bounds is not None:
@@ -398,9 +434,12 @@ def _span(region, start, final):
 
 def _refined(reason, region, start, final, surfaces):
     """The warning for a mesh that only came out after refinement."""
-    opening = ("could not close the mesh"
-               if isinstance(reason, NonManifoldMeshError)
-               else "found no surface")
+    if isinstance(reason, NonManifoldMeshError):
+        opening = "could not close the mesh"
+    elif isinstance(reason, ThinFeatures):
+        opening = "missed " + _thin_counts(reason.missed)
+    else:
+        opening = "found no surface"
     vertices = sum(len(surf[1]) for surf in surfaces)
     cell = _cell_of(region, final)
     return (
@@ -409,6 +448,51 @@ def _refined(reason, region, start, final, surfaces):
         f"refined to cell {cell:.3g} mm (resolution {final}), where the "
         f"mesh came out closed with {vertices} vertices. Pass "
         f"cell_mm={cell:.3g} to mesh it in one pass."
+    )
+
+
+class ThinFeatures:
+    """Why a mesh was refined: walls or gaps thinner than a cell, one
+    :class:`~yapcad.sdf.thin.Missed` per body that had any."""
+
+    def __init__(self, missed):
+        self.missed = list(missed)
+
+
+#: The values ``to_solid``'s ``thin`` takes.
+THIN_MODES = ("ignore", "warn", "refine")
+
+
+def _thin_counts(missed):
+    """What was missed, for a message: "walls thinner than a cell (on 12
+    lattice edges)", and the same for gaps."""
+    walls = sum(m.walls for m in missed)
+    gaps = sum(m.gaps for m in missed)
+    parts = [f"{kind} thinner than a cell (on {n} lattice edges)"
+             for kind, n in (("walls", walls), ("gaps", gaps)) if n]
+    return " and ".join(parts)
+
+
+def _thin_warning(missed, region, cells, thin, refine, limit):
+    """The warning for walls or gaps thinner than a cell left in a mesh."""
+    import numpy as np
+    points = np.concatenate([m.points for m in missed])
+    lo, hi = points.min(axis=0), points.max(axis=0)
+    finer = f"cell_mm={_cell_of(region, cells) / 2:.3g}"
+    if thin != "refine":
+        advice = f"pass thin='refine', or {finer} or finer"
+    elif not refine:
+        advice = f"pass refine=True, or {finer} or finer"
+    else:
+        advice = (f"raise refine_limit above {limit}, or pass {finer} or "
+                  f"finer")
+    return (
+        f"to_solid: at cell {_cell_of(region, cells):.3g} mm (resolution "
+        f"{cells}) the lattice missed {_thin_counts(missed)}, between "
+        f"{tuple(round(float(v), 4) for v in lo)} and "
+        f"{tuple(round(float(v), 4) for v in hi)}. The mesh is closed but "
+        f"is not the part's shape there: holes in a thin wall, or parts "
+        f"fused across a narrow gap. To mesh them, {advice}."
     )
 
 
@@ -479,5 +563,5 @@ def _attach_derived_brep(result, replayed, node):
     get_solid_metadata(result)["brep"]["derivedFrom"] = {"sdf": node.digest}
 
 
-__all__ = ["MAX_RESOLUTION", "NonManifoldMeshError",
+__all__ = ["MAX_RESOLUTION", "NonManifoldMeshError", "THIN_MODES",
            "mesh_to_surface", "to_solid"]

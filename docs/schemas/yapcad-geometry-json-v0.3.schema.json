@@ -224,6 +224,13 @@
               ],
               "additionalProperties": false,
               "description": "Present when cells were merged upward. In cells, like resolution, so it survives a transform: coarsest is the cells across at the largest leaf allowed (resolution divided by a power of two), tolerance the error a merged cell may have as a fraction of the finest cell."
+            },
+            "thin": {
+              "enum": [
+                "warn",
+                "refine"
+              ],
+              "description": "Deferred plans only: what to do about walls and gaps thinner than a cell when the solid is meshed (to_solid's thin). A finished mesh records the resolution it was made at instead."
             }
           },
           "description": "Meshing parameters are recorded so the preview is reproducible, which matters because yapCAD signs packages."

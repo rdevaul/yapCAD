@@ -292,7 +292,10 @@ matters for package signing. `adaptive` is present only for adaptive meshes:
 `coarsest` is the cells across at the largest leaf (`resolution` divided by
 a power of two) and `tolerance` is a fraction of the finest cell, so the
 record, like `resolution`, survives a transform. See
-`sdf-adaptive-contouring.md` §7.
+`sdf-adaptive-contouring.md` §7. A *deferred* plan may also carry
+`"thin": "warn"` or `"refine"`, `to_solid`'s option for walls and gaps
+thinner than a cell, so that `realize` looks for them as the eager path
+would; a finished mesh records the resolution it settled on instead.
 
 ### 8.3 Slot-semantics defects (resolved)
 

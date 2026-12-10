@@ -88,6 +88,21 @@ class DenseLattice:
         """Overwrite the values at corners ``ijk``."""
         self.values[ijk] = values
 
+    def quiet(self, axis, limit):
+        """The edges along ``axis`` whose ends have one sign but whose
+        values are small enough -- ``|f0| + |f1| < limit`` -- that the field
+        could cross zero and back between them: the low corners, as index
+        arrays in C order, and the values at both ends."""
+        lower = [slice(None)] * 3
+        upper = [slice(None)] * 3
+        lower[axis] = slice(0, -1)
+        upper[axis] = slice(1, None)
+        f0 = self.values[tuple(lower)]
+        f1 = self.values[tuple(upper)]
+        idx = np.nonzero(((f0 < 0.0) == (f1 < 0.0))
+                         & (np.abs(f0) + np.abs(f1) < limit))
+        return idx, f0[idx], f1[idx]
+
 
 class BrickIndex:
     """Slots for a sparse set of points of an integer grid, in bricks.
@@ -270,3 +285,29 @@ class SparseLattice:
     def assign(self, ijk, values):
         """Overwrite the values at corners ``ijk``, which must be held."""
         self.values[self.index.slots(*ijk)] = values
+
+    def quiet(self, axis, limit):
+        """What :meth:`DenseLattice.quiet` returns, from the corners held.
+
+        An edge with an end outside the band is never quiet: that end lies
+        in a block proved to have no surface within a cell of it, so its
+        value is at least ``limit`` (the Lipschitz bound times a cell)."""
+        held = np.flatnonzero(~np.isnan(self.values))
+        ijk = list(self.index.points(held))
+        low = ijk[axis] < self.shape[axis] - 1
+        held = held[low]
+        ijk = [c[low] for c in ijk]
+        ijk[axis] = ijk[axis] + 1
+        other = self.index.slots(*ijk)
+        ijk[axis] = ijk[axis] - 1
+        found = other >= 0
+        f1 = self.values[np.where(found, other, 0)]
+        f0 = self.values[held]
+        found &= ~np.isnan(f1)
+        found &= (f0 < 0.0) == (f1 < 0.0)
+        found &= np.abs(f0) + np.abs(f1) < limit
+        _, sy, sz = self.shape
+        flat = (ijk[0][found] * sy + ijk[1][found]) * sz + ijk[2][found]
+        order = np.argsort(flat, kind="stable")
+        return (np.unravel_index(flat[order], self.shape),
+                f0[found][order], f1[found][order])
