@@ -151,6 +151,8 @@ def realize(target, simplify=False, **overrides):
         kwargs["bounds"] = (tuple(flat[:3]), tuple(flat[3:]))
     from yapcad.sdf.convert import adaptive_from_plan
     kwargs.update(adaptive_from_plan(plan))
+    if "thin" in plan:
+        kwargs["thin"] = plan["thin"]
     kwargs.update(overrides)
     kwargs["defer"] = False
 

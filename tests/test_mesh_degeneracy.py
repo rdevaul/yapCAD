@@ -341,6 +341,45 @@ def test_a_pinch_at_a_cell_corner_leaves_no_coincident_vertices(
     assert sdf.manifold_defects(mesh)["coincident"] == 0
 
 
+def _surfaces(mesh):
+    """Edge-connected pieces of a mesh."""
+    from yapcad.sdf.contour import _components
+    F = np.asarray(mesh.triangles)
+    labels = _components(len(mesh.vertices),
+                         np.concatenate([F[:, 0], F[:, 1], F[:, 2]]),
+                         np.concatenate([F[:, 1], F[:, 2], F[:, 0]]))
+    return len(np.unique(labels[np.unique(F)]))
+
+
+@pytest.mark.parametrize("adaptive", [False, True])
+@pytest.mark.parametrize("thickness", [1.0, 0.6, 0.3])
+def test_a_fin_standing_on_a_plate_stays_attached(thickness, adaptive):
+    # The fin's foot and the plate's top share the plane z = 1, which lands
+    # on a lattice plane; the union of exact distances is zero all across
+    # the foot, and read as outside that was a sheet of outside between
+    # them.  The fin came out as a separate closed surface, with no defect
+    # to show for it (the SDF menagerie's fin gradient).
+    plate = sdf.box((10.0, 6.0, 2.0))
+    fin = sdf.translate(sdf.box((thickness, 6.0, 4.0)), (0.0, 0.0, 3.0))
+    mesh = sdf.dual_contour(sdf.union(plate, fin), cell_mm=0.5,
+                            adaptive=adaptive)
+    assert not any(sdf.manifold_defects(mesh).values())
+    assert _surfaces(mesh) == 1
+    V, F = np.asarray(mesh.vertices), np.asarray(mesh.triangles)
+    a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
+    volume = np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6.0
+    assert volume == pytest.approx(120.0 + 24.0 * thickness, rel=1e-9)
+
+
+def test_a_face_on_a_lattice_plane_is_still_a_surface():
+    # Only a zero with material on both sides is settled inside: a cube
+    # whose faces all land on lattice planes keeps them.
+    mesh = sdf.dual_contour(sdf.box(4.0), cell_mm=0.5)
+    V = np.asarray(mesh.vertices)
+    assert np.isclose(np.abs(V).max(), 2.0)
+    assert _surfaces(mesh) == 1
+
+
 def test_parts_sharing_a_face_mesh_without_an_internal_wall():
     # A union of exact distances is 0 across the shared face, which used to
     # mesh as two coincident sheets kept apart by one position quantum.

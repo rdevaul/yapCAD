@@ -51,13 +51,46 @@ Unreleased
   ``clearance=0`` for a part that will be machined.**
   ``YAPCAD_FASTENER_CLEARANCE`` replaces the default for everything built
   without one.  An M6 pair is 0.04 mm apart at the
-  closest point with no clearance and 0.14 mm with the default.  A clearance that uses up more than half a thread's depth draws a
+  closest point with no clearance and 0.14 mm with the default.  A clearance 
+  that uses up more than half a thread's depth draws a
   warning.  ``yapcad.fasteners.thread_limits`` reports the diameters a
   thread will be made at, and a fastener's metadata records them.
 
   **Every catalog fastener changes shape.**  Bolts are a little smaller
   and nuts a little larger than before, by 0.03 to 0.2 mm on diameter for
   M4 to M10 depending on which diameter.
+  
+- ``to_solid(thin=...)`` finds walls and gaps thinner than a cell that the
+  lattice passed over (``yapcad.sdf.thin``).  Such a wall comes out full
+  of holes, a thin tube in pieces, and parts either side of a narrow gap
+  fused, and the mesh is still closed and manifold, so the manifold check
+  never saw it.  ``"warn"`` warns, saying where, and ``"refine"`` halves
+  the cell and meshes again until nothing is missed or ``refine_limit`` is
+  reached.  The default, ``"ignore"``, doesn't look.  Every edge whose ends
+  share a sign but are close enough to zero for the Lipschitz bound to
+  allow a crossing is probed by bisection.  A hidden crossing only counts
+  if no short walk on the lattice joins the edge's two ends, so the
+  rounding every sharp edge gets isn't reported.  ``dual_contour`` takes a
+  ``diagnostics`` dict to report the same without refining.  The SDF
+  mesher menagerie found the cases: thin branching tubes in 233 pieces,
+  nested shells fused across their gaps, a slot closed over, two spheres
+  half a cell apart meshed as one.  It now reports what each lattice
+  missed and meshes those parts again with ``thin="refine"``.
+
+- Dual contouring no longer parts two unioned bodies that share a face on
+  a lattice plane, such as a fin standing on a plate.  The union of exact
+  distances is zero all across the shared face, and a zero sample counts
+  as outside, so a lattice plane landing on that face read as a sheet of
+  outside between the two.  The fin came out as a separate closed surface
+  with no defect to show for it, or, where it was narrower than the
+  existing seam repair could handle, left an open slit.  A corner whose
+  value is exactly zero now counts as inside when the field is negative a
+  millionth of a cell to either side of it along some axis.  A corner on a
+  real surface has material on one side only, so it's unaffected.  A
+  settled corner's value isn't a distance, so a crossing on an edge that
+  ends at one is found by bisection rather than interpolation.  Found
+  by the SDF mesher menagerie's fin gradient, which now meshes as one
+  surface with no defects, and at 0.1 mm to its exact volume.
 
 - ``manifold_defects`` now also counts **pinched** vertices: two sheets of
   the surface meeting at a single vertex, where every edge is used twice,

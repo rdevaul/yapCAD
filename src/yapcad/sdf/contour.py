@@ -50,7 +50,7 @@ from yapcad.sdf.evaluate import (
     thread_count,
 )
 from yapcad.sdf.lattice import (BrickIndex, DenseLattice, edge_crossings,
-                                grow)
+                                evaluate_points, grow)
 from yapcad.sdf.node import INF, SdfError, bounds_is_empty
 
 #: The result of :func:`dual_contour`.
@@ -226,12 +226,16 @@ def sample_corners(node, origin, spacing, counts, chunk=32, prune=True,
 _edge_crossings = edge_crossings
 
 
-def _crossing_points(lattice, axis, idx, origin, spacing):
+def _crossing_points(lattice, axis, idx, origin, spacing, node=None,
+                     backend=DEFAULT_BACKEND):
     """Linear-interpolated surface crossings on the given edges.
 
     Along one cell of an exact distance field the function is very nearly
     linear, so plain interpolation is accurate and — unlike a bisection loop
-    with a tolerance — exactly reproducible.
+    with a tolerance — exactly reproducible.  An edge with an end
+    :func:`_settle_zeros` settled inside is the exception: that end's value
+    is not a distance, so its crossing is bisected for instead, a fixed
+    number of steps, given ``node``.
     """
     f0 = lattice.at(*idx)
     upper = list(idx)
@@ -247,8 +251,39 @@ def _crossing_points(lattice, axis, idx, origin, spacing):
 
     base = np.stack(idx, axis=1).astype(float)
     points = origin + base * spacing
+    if node is not None:
+        settled = (f0 == _SETTLED) | (f1 == _SETTLED)
+        if settled.any():
+            t[settled] = _bisect_crossings(
+                node, points[settled], axis, f0[settled] < 0.0, spacing,
+                backend)
     points[:, axis] += t * spacing
     return points
+
+
+#: Bisection steps for a crossing on an edge with a settled end: enough to
+#: reach the last bit of a double, so a crossing on a face lands on it.
+_BISECTIONS = 54
+
+
+def _bisect_crossings(node, starts, axis, start_inside, spacing, backend):
+    """Where, as a fraction of the cell from ``starts`` along ``axis``, each
+    edge goes from inside to outside, by the test :func:`_settle_zeros`
+    uses: below zero, or exactly zero with material either side.
+
+    The answer is the end of the final bracket on the outside: a point on
+    the surface itself tests outside, so that end is the surface wherever
+    the surface is a representable point."""
+    lo = np.zeros(len(starts))
+    hi = np.ones(len(starts))
+    for _ in range(_BISECTIONS):
+        mid = 0.5 * (lo + hi)
+        points = starts.copy()
+        points[:, axis] += mid * spacing
+        same = _inside(node, points, spacing, backend) == start_inside
+        lo = np.where(same, mid, lo)
+        hi = np.where(same, hi, mid)
+    return np.where(start_inside, hi, lo)
 
 
 def _incident_cells(idx, offset, counts):
@@ -478,7 +513,7 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
                  chunk=32, prune=True, backend=DEFAULT_BACKEND,
                  cell_mm=None, sampling="auto", adaptive=False,
                  levels=ADAPTIVE_LEVELS, tolerance=ADAPTIVE_TOLERANCE,
-                 balance=True):
+                 balance=True, diagnostics=None):
     """Mesh the surface of ``node`` by dual contouring.
 
     :param resolution: cells across the longest axis of the region.
@@ -519,6 +554,14 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
     :param balance: with ``adaptive``, refuse merges that leave a leaf more
         than one level coarser than a neighbour, which keeps triangles from
         fanning out where leaf sizes change.
+    :param diagnostics: a dict to fill with what the lattice missed, or
+        ``None``.  It gains ``"missed"``, a
+        :class:`yapcad.sdf.thin.Missed`: the walls and gaps thinner than a
+        cell that passed between lattice corners, which leave a mesh that
+        is closed and manifold but has holes in a thin wall, a thin tube in
+        pieces, or two parts fused across a narrow clearance.  Looking
+        costs a few field evaluations per edge near the surface; the mesh
+        is the same either way.
     :returns: a :class:`Mesh`.
 
     An empty :class:`Mesh` means the lattice found no surface, which is
@@ -554,6 +597,12 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
         lattice = DenseLattice(sample_corners(
             node, origin, spacing, counts, chunk=chunk, prune=prune,
             backend=backend))
+
+    _settle_zeros(node, lattice, origin, spacing, backend)
+    if diagnostics is not None:
+        from yapcad.sdf.thin import missed_features
+        diagnostics["missed"] = missed_features(node, lattice, origin,
+                                                spacing, backend)
 
     edge_idx = [lattice.crossings(axis) for axis in range(3)]
 
@@ -619,7 +668,8 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
         if idx[0].size == 0:
             crossing_points.append(None)
             continue
-        pts = _crossing_points(lattice, axis, idx, origin, spacing)
+        pts = _crossing_points(lattice, axis, idx, origin, spacing, node,
+                               backend)
         nrm = _edge_normals(node, pts, axis, eps, backend)
         crossing_points.append(pts)
 
@@ -715,6 +765,59 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
         mesh.vertices, mesh.triangles, np.arange(len(mesh.vertices)),
         leaves.size[kept])
     return Mesh(vertices, mesh.normals[source], triangles)
+
+
+#: A corner settled inside by :func:`_settle_zeros` gets this value: below
+#: zero, so inside, and small enough that a crossing interpolated from it
+#: lands on the corner.
+_SETTLED = -np.finfo(float).tiny
+
+
+def _settle_zeros(node, lattice, origin, spacing, backend):
+    """Count a corner where the field is exactly zero as inside when there
+    is material either side of it along an axis.
+
+    A zero is read as outside, which is right on a surface.  But where two
+    unioned parts share a face -- a fin standing on a plate -- the union of
+    their exact distances is zero across the whole face, and a lattice
+    plane landing on it reads it as a sheet of outside between the parts:
+    dual contouring meshes a zero-thickness wall there, which parts them.
+    Such a corner has material a hair away on both sides, along the axis
+    across the face, where a corner on a real surface has it on one side
+    only.  Testing a millionth of a cell either way tells them apart.
+    """
+    ijk = lattice.zeros()
+    if ijk[0].size == 0:
+        return
+    points = origin + np.stack(ijk, axis=1).astype(float) * spacing
+    inside = _sandwiched(node, points, spacing, backend)
+    if inside.any():
+        lattice.assign(tuple(i[inside] for i in ijk), _SETTLED)
+
+
+def _sandwiched(node, points, spacing, backend):
+    """Whether the field is below zero a millionth of a cell either side of
+    each point along some axis."""
+    step = 1e-6 * spacing
+    inside = np.zeros(len(points), dtype=bool)
+    for axis in range(3):
+        offset = np.zeros(3)
+        offset[axis] = step
+        ahead = evaluate_points(node, points + offset, backend=backend)
+        behind = evaluate_points(node, points - offset, backend=backend)
+        inside |= (ahead < 0.0) & (behind < 0.0)
+    return inside
+
+
+def _inside(node, points, spacing, backend):
+    """Inside as a settled lattice reads it: below zero, or exactly zero
+    with material either side."""
+    f = evaluate_points(node, points, backend=backend)
+    inside = f < 0.0
+    zero = f == 0.0
+    if zero.any():
+        inside[zero] = _sandwiched(node, points[zero], spacing, backend)
+    return inside
 
 
 def _assemble_leaves(node, leaves, quads, normal_sum, eps, backend):
