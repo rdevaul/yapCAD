@@ -108,7 +108,7 @@ Environment variables
 ``YAPCAD_DSL_RECURSION_LIMIT``     depth limit for DSL command-to-command calls (default 100)
 ``YAPCAD_STEP_FORMAT``             ``faceted`` (default) or ``analytic``: STEP from ``yapcad.dsl run``
 ``YAPCAD_FASTENER_CLEARANCE``      extra radial thread clearance, in mm, for fasteners built without
-                                   one given: the allowance a printer or other process needs
+                                   one given (default 0.1, for printing; set 0 for machined parts)
 ``YAPCAD_FASTENER_DATA``           extra fastener catalog directories, searched before the bundled data
 ``YAPCAD_ASSEMBLY_RESOLVER``       assembly mate resolver: ``basic``, ``staged`` or an entry point
 =================================  ======================================================================

@@ -18,6 +18,7 @@ from yapcad.fasteners import (
     default_clearance,
     get_bolt_data,
     get_nut_data,
+    list_available_sizes,
     metric_hex_bolt,
     metric_hex_nut,
     thread_limits,
@@ -95,7 +96,7 @@ def test_every_position_is_within_the_class(size, position):
 
 def test_the_default_is_the_middle_of_the_class():
     major, pitch, _, _ = ISO_965["M10"]
-    bolt = thread_limits(bolt_thread("M10"))
+    bolt = thread_limits(bolt_thread("M10"), clearance=0.0)
     assert bolt["tolerance_position"] == 0.5
     assert bolt["pitch"] == pytest.approx(sum(pitch) / 2.0, abs=1e-3)
     assert bolt["major"] == pytest.approx(sum(major) / 2.0, abs=1e-3)
@@ -211,17 +212,49 @@ def test_clearance_moves_every_radius_by_that_much(clearance):
 
 def test_the_environment_sets_the_default_and_an_argument_overrides_it(
         monkeypatch):
-    assert default_clearance() == 0.0
+    assert default_clearance() == 0.1
+    exact = thread_limits(bolt_thread("M8"), clearance=0.0)
     plain = thread_limits(bolt_thread("M8"))
+    assert plain["clearance"] == 0.1
+    assert exact["major"] - plain["major"] == pytest.approx(0.2)
     monkeypatch.setenv("YAPCAD_FASTENER_CLEARANCE", "0.12")
     assert default_clearance() == 0.12
     ambient = thread_limits(bolt_thread("M8"))
-    assert plain["major"] - ambient["major"] == pytest.approx(0.24)
+    assert exact["major"] - ambient["major"] == pytest.approx(0.24)
     explicit = thread_limits(bolt_thread("M8"), clearance=0.0)
-    assert explicit["major"] == pytest.approx(plain["major"])
+    assert explicit["major"] == pytest.approx(exact["major"])
+    # Zero from the environment is a machined thread, not "unset".
+    monkeypatch.setenv("YAPCAD_FASTENER_CLEARANCE", "0")
+    assert thread_limits(bolt_thread("M8"))["major"] == pytest.approx(
+        exact["major"])
     monkeypatch.setenv("YAPCAD_FASTENER_CLEARANCE", "loose")
     with pytest.raises(ValueError, match="YAPCAD_FASTENER_CLEARANCE"):
         default_clearance()
+
+
+@pytest.mark.parametrize("size, expected", [
+    ("M3", 0.05), ("M4", 0.07), ("M5", 0.08), ("M6", 0.1), ("M24", 0.1)])
+def test_the_default_clearance_is_less_on_a_fine_thread(size, expected):
+    # 0.1 mm on each part would leave an M3 pair no overlap at all.
+    assert thread_limits(bolt_thread(size))["clearance"] == pytest.approx(
+        expected)
+    assert thread_limits(nut_thread(size), True)["clearance"] == \
+        pytest.approx(expected)
+
+
+@pytest.mark.parametrize("series, size", [
+    (series, size) for series in ("metric_coarse", "unified_coarse")
+    for size in list_available_sizes(series)])
+def test_the_default_clearance_leaves_every_size_a_thread(recwarn, series,
+                                                          size):
+    classes = ("6g", "6H") if series == "metric_coarse" else ("2A", "2B")
+    bolt_data = get_bolt_data(series, size, classes[0])["thread"]
+    bolt = thread_limits(bolt_data)
+    nut = thread_limits(get_nut_data(series, size, classes[1])["thread"],
+                        True)
+    overlap = (bolt["major"] - nut["minor"]) / 2.0
+    assert overlap > 0.3 * 0.625 * 0.866025 * bolt_data["pitch"]
+    assert not [w for w in recwarn if "clearance" in str(w.message)]
 
 
 def test_a_clearance_that_uses_up_the_thread_says_so():
@@ -292,9 +325,12 @@ def _gap(size, pitch, **kwargs):
 
 
 def test_a_default_bolt_has_room_in_its_nut():
-    """7 microns at the closest point before; a few hundredths now."""
+    """7 microns at the closest point before; a few hundredths to the
+    class alone, and the default clearance on top of that."""
+    to_the_class, _ = _gap("M6", 1.0, clearance=0.0)
+    assert to_the_class > 0.025
     narrowest, _ = _gap("M6", 1.0)
-    assert narrowest > 0.025
+    assert narrowest > 0.12
 
 
 def test_clearance_opens_the_fit_by_what_it_says():
@@ -403,7 +439,7 @@ command LOOSE() -> solid:
 command NAMED() -> solid:
     emit metric_hex_bolt("M6", 20.0, clearance=0.15)
 '''
-    expected = {"PLAIN": ("hex_nut", 0.0), "LOOSE": ("hex_nut", 0.15),
+    expected = {"PLAIN": ("hex_nut", 0.1), "LOOSE": ("hex_nut", 0.15),
                 "NAMED": ("hex_cap_screw", 0.15)}
     for command, (key, clearance) in expected.items():
         result = compile_and_run(source, command, {}, representation="sdf",

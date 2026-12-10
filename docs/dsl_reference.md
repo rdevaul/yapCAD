@@ -667,9 +667,15 @@ unified_hex_nut(size: string, clearance: float = unset) -> solid
 
 **Thread fit.** Threads are modelled to their tolerance class (6g bolts,
 6H nuts; 2A and 2B for unified), at the middle of the class, with the
-standard 60 degree profile. That is the right part for a machined thread
-and too tight for most additive processes, which add material to every
-surface.
+standard 60 degree profile, **plus a clearance of 0.1 mm by default**.
+The class alone is the right part for a machined thread and too tight for
+most additive processes, which add material to every surface; the default
+clearance is there for those.
+
+> **Machined parts: pass `clearance=0`** (or set
+> `YAPCAD_FASTENER_CLEARANCE=0`). The default 0.1 mm is an allowance for
+> printing. A thread cut to it would be loose, and outside its tolerance
+> class.
 
 `clearance` is extra radial room in millimetres for the process: a bolt's
 thread is made that much smaller in radius and a nut's that much larger,
@@ -682,11 +688,14 @@ bolt: solid = metric_hex_bolt("M8", 30.0, 0.1)
 nut: solid = metric_hex_nut("M8", clearance=0.1)
 ```
 
-Left out, the clearance is `YAPCAD_FASTENER_CLEARANCE` (millimetres), or
-zero: set that once to fit every fastener in a design to a printer without
-editing the design. Clearance comes out of the thread's depth, which on a
-small thread is not much -- an M4 has 0.38 mm of radial overlap in all --
-so a clearance that leaves less than half of it draws a warning.
+Left out, the clearance is 0.1 mm, or a tenth of the pitch on threads
+finer than 1 mm (0.07 mm on an M4, 0.05 mm on an M3), so that it does not
+use up a small thread. `YAPCAD_FASTENER_CLEARANCE` (millimetres) replaces
+that default, and is used as it stands: set it once to fit every fastener
+in a design to a printer, or to 0 for machining, without editing the
+design. Clearance comes out of the thread's depth, which on a small thread
+is not much -- an M4 has 0.38 mm of radial overlap in all -- so a
+clearance that leaves less than half of it draws a warning.
 
 **Primitive Positioning Summary:**
 

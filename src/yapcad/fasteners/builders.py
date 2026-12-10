@@ -23,6 +23,7 @@ __all__ = [
     "build_hex_nut_from_catalog",
     "thread_limits",
     "default_clearance",
+    "DEFAULT_CLEARANCE",
     "DEFAULT_TOLERANCE_POSITION",
 ]
 
@@ -43,12 +44,32 @@ DEFAULT_TOLERANCE_POSITION = 0.5
 _THIN_ENGAGEMENT = 0.5
 
 
-def default_clearance() -> float:
-    """The clearance fastener threads are built with when none is given:
-    ``YAPCAD_FASTENER_CLEARANCE`` in millimetres, or 0."""
+#: The clearance threads are built with when none is given and
+#: ``YAPCAD_FASTENER_CLEARANCE`` is not set, in millimetres: room for a
+#: process that adds material to every surface, as printing does.  A
+#: machined thread wants a clearance of 0.
+DEFAULT_CLEARANCE = 0.1
+
+#: The default clearance is never more than this share of the pitch, so it
+#: does not use up a fine thread: an M3 pair has 0.2 mm of radial overlap
+#: before any clearance, and 0.1 mm on each part would leave none.
+_DEFAULT_CLEARANCE_OF_PITCH = 0.1
+
+
+def default_clearance(pitch: Optional[float] = None) -> float:
+    """The clearance a thread is built with when none is given.
+
+    ``YAPCAD_FASTENER_CLEARANCE`` in millimetres if that is set, used as
+    it stands.  Otherwise :data:`DEFAULT_CLEARANCE`, 0.1 mm, or a tenth of
+    ``pitch`` where that is less -- threads finer than 1 mm.  That suits a
+    printed part; build a part to be machined with ``clearance=0``.
+    """
     value = os.environ.get("YAPCAD_FASTENER_CLEARANCE", "").strip()
     if not value:
-        return 0.0
+        if pitch is None:
+            return DEFAULT_CLEARANCE
+        return min(DEFAULT_CLEARANCE,
+                   _DEFAULT_CLEARANCE_OF_PITCH * float(pitch))
     try:
         return float(value)
     except ValueError:
@@ -71,7 +92,9 @@ def thread_limits(thread_data: dict, internal: bool = False,
     :param clearance: extra radial clearance for the fabrication process,
         on top of the class: every radius of an external thread is reduced
         by it and every radius of an internal thread increased.  ``None``
-        follows ``YAPCAD_FASTENER_CLEARANCE``.  A bolt and a nut each built
+        is :func:`default_clearance`: 0.1 mm, less on threads finer than
+        1 mm, unless ``YAPCAD_FASTENER_CLEARANCE`` says otherwise.  Pass 0
+        for a thread that will be machined.  A bolt and a nut each built
         with clearance ``c`` have ``2 c`` more radial room between them and
         ``c`` more measured square to the flanks.
     :returns: ``major``, ``pitch`` and ``minor`` diameters, the
@@ -87,12 +110,11 @@ def thread_limits(thread_data: dict, internal: bool = False,
     if not 0.0 <= t <= 1.0:
         raise ValueError(
             f"tolerance_position must be between 0 and 1, got {t}")
-    c = default_clearance() if clearance is None else float(clearance)
-    if not math.isfinite(c):
-        raise ValueError("clearance must be a finite number of millimetres")
-
     nominal = float(thread_data["nominal_diameter"])
     pitch = float(thread_data["pitch"])
+    c = default_clearance(pitch) if clearance is None else float(clearance)
+    if not math.isfinite(c):
+        raise ValueError("clearance must be a finite number of millimetres")
     basic_pitch = thread_data.get("basic_pitch_diameter")
     basic_minor = thread_data.get("basic_minor_diameter")
     # 3H/8 and 5H/8 below the major diameter, per side.
@@ -216,8 +238,8 @@ def _fit_metadata(thread_data: dict, profile: ThreadProfile,
     return {
         "tolerance_class": thread_data.get("tolerance_class"),
         "tolerance_position": float(tolerance_position),
-        "clearance": (default_clearance() if clearance is None
-                      else float(clearance)),
+        "clearance": (default_clearance(profile.P_pitch)
+                      if clearance is None else float(clearance)),
         "major_diameter": profile.D_nominal,
         "minor_diameter": profile.D_nominal
         - 2.0 * profile.thread_depth_ratio * profile.P_pitch,

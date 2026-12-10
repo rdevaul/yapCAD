@@ -46,10 +46,12 @@ Unreleased
   ``clearance`` (``metric_hex_bolt``, ``metric_hex_nut``, the unified pair,
   and the same four DSL builtins) adds radial room for the process on top
   of the class: a bolt's thread is made that much smaller in radius and a
-  nut's that much larger.  ``YAPCAD_FASTENER_CLEARANCE`` sets it for
-  everything built without one.  An M6 pair is 0.04 mm apart at the
-  closest point by default and 0.14 mm with a clearance of 0.1 on each
-  part.  A clearance that uses up more than half a thread's depth draws a
+  nut's that much larger.  **It defaults to 0.1 mm**, or a tenth of the
+  pitch on threads finer than 1 mm, which suits a printed part; **pass
+  ``clearance=0`` for a part that will be machined.**
+  ``YAPCAD_FASTENER_CLEARANCE`` replaces the default for everything built
+  without one.  An M6 pair is 0.04 mm apart at the
+  closest point with no clearance and 0.14 mm with the default.  A clearance that uses up more than half a thread's depth draws a
   warning.  ``yapcad.fasteners.thread_limits`` reports the diameters a
   thread will be made at, and a fastener's metadata records them.
 

@@ -46,7 +46,7 @@ from .catalog import (
 )
 
 # Re-export legacy API for backward compatibility
-from .builders import default_clearance, thread_limits
+from .builders import DEFAULT_CLEARANCE, default_clearance, thread_limits
 from yapcad.fasteners_legacy import (
     HexCapScrewSpec,
     HexNutSpec,
@@ -77,6 +77,7 @@ __all__ = [
     # How a thread is sized within its class, and for a process
     "thread_limits",
     "default_clearance",
+    "DEFAULT_CLEARANCE",
     # New catalog-based constructors
     "metric_hex_bolt",
     "metric_hex_nut",
@@ -133,8 +134,11 @@ def metric_hex_bolt(
         clearance: Extra radial clearance in mm for the fabrication
             process, on top of the class: a bolt's thread is made that much
             smaller in radius and a nut's that much larger. ``None`` (the
-            default) follows ``YAPCAD_FASTENER_CLEARANCE``, which is 0
-            unless set. For FDM printing start around 0.1 on each part.
+            default) is 0.1 mm, or a tenth of the pitch on threads finer
+            than 1 mm, which suits a printed part;
+            ``YAPCAD_FASTENER_CLEARANCE`` replaces that default. **For a
+            part that will be machined, pass 0**: the thread is then the
+            standard's, with no allowance for the process.
 
     Returns:
         yapCAD solid representing the hex bolt
@@ -205,8 +209,11 @@ def metric_hex_nut(
         clearance: Extra radial clearance in mm for the fabrication
             process, on top of the class: a bolt's thread is made that much
             smaller in radius and a nut's that much larger. ``None`` (the
-            default) follows ``YAPCAD_FASTENER_CLEARANCE``, which is 0
-            unless set. For FDM printing start around 0.1 on each part.
+            default) is 0.1 mm, or a tenth of the pitch on threads finer
+            than 1 mm, which suits a printed part;
+            ``YAPCAD_FASTENER_CLEARANCE`` replaces that default. **For a
+            part that will be machined, pass 0**: the thread is then the
+            standard's, with no allowance for the process.
 
     Returns:
         yapCAD solid representing the hex nut
@@ -273,8 +280,11 @@ def unified_hex_bolt(
         clearance: Extra radial clearance in mm for the fabrication
             process, on top of the class: a bolt's thread is made that much
             smaller in radius and a nut's that much larger. ``None`` (the
-            default) follows ``YAPCAD_FASTENER_CLEARANCE``, which is 0
-            unless set. For FDM printing start around 0.1 on each part.
+            default) is 0.1 mm, or a tenth of the pitch on threads finer
+            than 1 mm, which suits a printed part;
+            ``YAPCAD_FASTENER_CLEARANCE`` replaces that default. **For a
+            part that will be machined, pass 0**: the thread is then the
+            standard's, with no allowance for the process.
 
     Returns:
         yapCAD solid representing the hex bolt
@@ -348,8 +358,11 @@ def unified_hex_nut(
         clearance: Extra radial clearance in mm for the fabrication
             process, on top of the class: a bolt's thread is made that much
             smaller in radius and a nut's that much larger. ``None`` (the
-            default) follows ``YAPCAD_FASTENER_CLEARANCE``, which is 0
-            unless set. For FDM printing start around 0.1 on each part.
+            default) is 0.1 mm, or a tenth of the pitch on threads finer
+            than 1 mm, which suits a printed part;
+            ``YAPCAD_FASTENER_CLEARANCE`` replaces that default. **For a
+            part that will be machined, pass 0**: the thread is then the
+            standard's, with no allowance for the process.
 
     Returns:
         yapCAD solid representing the hex nut
