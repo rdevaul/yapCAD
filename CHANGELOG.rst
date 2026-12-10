@@ -5,6 +5,23 @@ Changelog
 Unreleased
 ==========
 
+- ``to_solid(thin=...)`` finds walls and gaps thinner than a cell that the
+  lattice passed over (``yapcad.sdf.thin``).  Such a wall comes out full
+  of holes, a thin tube in pieces, and parts either side of a narrow gap
+  fused, and the mesh is still closed and manifold, so the manifold check
+  never saw it.  ``"warn"`` warns, saying where, and ``"refine"`` halves
+  the cell and meshes again until nothing is missed or ``refine_limit`` is
+  reached.  The default, ``"ignore"``, doesn't look.  Every edge whose ends
+  share a sign but are close enough to zero for the Lipschitz bound to
+  allow a crossing is probed by bisection.  A hidden crossing only counts
+  if no short walk on the lattice joins the edge's two ends, so the
+  rounding every sharp edge gets isn't reported.  ``dual_contour`` takes a
+  ``diagnostics`` dict to report the same without refining.  The SDF
+  mesher menagerie found the cases: thin branching tubes in 233 pieces,
+  nested shells fused across their gaps, a slot closed over, two spheres
+  half a cell apart meshed as one.  It now reports what each lattice
+  missed and meshes those parts again with ``thin="refine"``.
+
 - Dual contouring no longer parts two unioned bodies that share a face on
   a lattice plane, such as a fin standing on a plate.  The union of exact
   distances is zero all across the shared face, and a zero sample counts

@@ -229,7 +229,8 @@ function card(r) {
     const bad = Object.values(m.defects).reduce((a, b) => a + b, 0);
     return `<div class="mode">${link ? `<a class="th" href="${link}" ` +
       `title="Open in the viewer">${img}</a>` : img}<div class="m">` +
-      `<div><b>${esc(k)}</b><span class="mono">` +
+      `<div><b>${esc(k)}${m.cell && r.cell && m.cell < r.cell ? ` · cell ` +
+        fmt(m.cell, 3) : ""}</b><span class="mono">` +
       `${m.triangles.toLocaleString()}` +
       `</span></div><div><span>topology</span><span class="mono">` +
       `${topo(m.topology)}</span></div><div><span>|f| p99 / max</span>` +

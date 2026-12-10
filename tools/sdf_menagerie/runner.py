@@ -43,6 +43,13 @@ REFERENCE_CORNERS = 1 << 29
 IDENTITY_CORNERS = 1 << 25
 #: Embed a mesh in the viewer only up to this many triangles.
 VIEWER_TRIANGLES = 1_500_000
+#: Where the lattice missed walls or gaps thinner than a cell, the mode
+#: THIN_MODE meshes adaptively at half the cell, and half again, up to this
+#: many times, as ``to_solid(thin="refine")`` would ...
+THIN_DOUBLINGS = 2
+#: ... while the lattice stays under this many corners.
+THIN_CORNERS = 1 << 30
+THIN_MODE = "adaptive, thin=refine"
 
 SCHEMA = 1
 
@@ -96,16 +103,27 @@ def run_instance(name, tier, out, reference=True, identity=True):
     for mode in MODES[tier]:
         if mode == "uniform":
             m, s = timed(lambda: sdf.dual_contour(node, **kw))
-            meshes[mode] = (m.vertices, m.triangles, s)
+            meshes[mode] = (m.vertices, m.triangles, s, cell)
         elif mode == "adaptive":
             m, s = timed(lambda: sdf.dual_contour(node, adaptive=True, **kw))
-            meshes[mode] = (m.vertices, m.triangles, s)
+            meshes[mode] = (m.vertices, m.triangles, s, cell)
         else:
             src = mode.split("+")[0]
-            V, F, s0 = meshes[src]
+            V, F, s0, _ = meshes[src]
             (V2, F2), s = timed(lambda: simplify_mesh(
                 node, V, F, DEFAULT_TOLERANCE_CELLS * cell))
-            meshes[mode] = (V2, F2, s0 + s)
+            meshes[mode] = (V2, F2, s0 + s, cell)
+
+    # What the lattice passed over: walls and gaps thinner than a cell.
+    missed, s = timed(lambda: _missed(node, origin, cell, counts))
+    record["missed"] = {"walls": missed.walls, "gaps": missed.gaps,
+                        "seconds": s}
+    if missed.walls or missed.gaps:
+        refined = _thin_refine(node, kw, cell, counts)
+        if refined:
+            V, F, s, fine, row = refined
+            meshes[THIN_MODE] = (V, F, s, fine)
+            record["thin"] = row
 
     # The true surface, sampled from a finer uniform mesh.
     truth = None
@@ -147,21 +165,22 @@ def run_instance(name, tier, out, reference=True, identity=True):
     meshdir.mkdir(parents=True, exist_ok=True)
     thumbs.mkdir(parents=True, exist_ok=True)
     tolerance = contour.ADAPTIVE_TOLERANCE
-    for mode, (V, F, seconds) in meshes.items():
+    for mode, (V, F, seconds, mode_cell) in meshes.items():
         mesh = contour.Mesh(V, np.zeros_like(V), F)
-        defects = metrics.marks(V, F, cell)
-        topo = metrics.topology(V, F, cell)
+        defects = metrics.marks(V, F, mode_cell)
+        topo = metrics.topology(V, F, mode_cell)
         row = {
             "triangles": int(len(F)), "vertices": int(len(V)),
-            "seconds": seconds,
+            "seconds": seconds, "cell": mode_cell,
             "defects": dict(sdf.manifold_defects(mesh),
                             pinched=topo["pinched"]),
             "topology": topo,
             "volume": metrics.volume(V, F),
             "area": metrics.area(V, F),
-            "error": metrics.field_error(node, V, F, cell),
+            "error": metrics.field_error(node, V, F, mode_cell),
         }
         if truth is not None:
+            # In the instance's cell, so the modes compare directly.
             row["coverage"] = metrics.coverage(truth, V, F, cell)
         key = f"{slug}__{_slug(mode)}"
         render(V, F, defects=defects).save(thumbs / f"{key}.png")
@@ -179,6 +198,40 @@ def run_instance(name, tier, out, reference=True, identity=True):
     record["checks"] = judge(record)
     record["status"] = _status(record["checks"])
     return record
+
+
+def _missed(node, origin, cell, counts):
+    """What the instance's lattice missed (:mod:`yapcad.sdf.thin`)."""
+    from yapcad.sdf.octree import sample_band
+    from yapcad.sdf.thin import missed_features
+    lattice = sample_band(node, origin, cell, counts)
+    return missed_features(node, lattice, origin, cell)
+
+
+def _thin_refine(node, kw, cell, counts):
+    """Adaptive meshing at half the cell, and half again, until nothing is
+    missed: ``(V, F, seconds, cell, row)``, or None if the first halving
+    is already too large to mesh."""
+    start = time.perf_counter()
+    fine, best = cell, None
+    for doubling in range(1, THIN_DOUBLINGS + 1):
+        if math.prod(2 ** doubling * n + 1 for n in counts) > THIN_CORNERS:
+            break
+        fine = cell / 2 ** doubling
+        rkw = {k: v for k, v in kw.items() if k != "resolution"}
+        rkw["cell_mm"] = fine
+        found = {}
+        m = sdf.dual_contour(node, adaptive=True, diagnostics=found, **rkw)
+        left = found["missed"]
+        best = (m.vertices, m.triangles, fine,
+                {"doublings": doubling, "cell": fine, "walls": left.walls,
+                 "gaps": left.gaps})
+        if not (left.walls or left.gaps):
+            break
+    if best is None:
+        return None
+    V, F, fine, row = best
+    return V, F, time.perf_counter() - start, fine, row
 
 
 # ---------------------------------------------------------------------------
@@ -217,15 +270,19 @@ def judge(r):
         truth, source = ref_top, "reference"
 
     for mode, row in modes.items():
+        # The refined mode meshes at a cell the case was not written for,
+        # so what goes wrong there is worth seeing but is not a failure.
+        hard = mode != THIN_MODE and not r["subcell"]
         if row["triangles"] == 0:
             out.append(("fail", "empty", f"{mode}: no triangles"))
         bad = {k: v for k, v in row["defects"].items() if v}
         if bad:
-            out.append((soft, "manifold", f"{mode}: " + ", ".join(
-                f"{v} {k}" for k, v in bad.items())))
+            out.append(("fail" if hard else "warn", "manifold",
+                        f"{mode}: " + ", ".join(
+                            f"{v} {k}" for k, v in bad.items())))
         ok = _topo_eq(row["topology"], truth)
         if ok is False:
-            out.append(("warn" if r["subcell"] else
+            out.append(("warn" if not hard else
                         ("fail" if source != "reference" else "warn"),
                         "topology",
                         f"{mode}: {_fmt_topo(row['topology'])}, "
@@ -282,6 +339,19 @@ def judge(r):
         out.append((soft, "simplify-topology",
                     f"simplifying changed {_fmt_topo(a['topology'])} to "
                     f"{_fmt_topo(s['topology'])}"))
+    m = r.get("missed")
+    if m and (m["walls"] or m["gaps"]):
+        out.append(("warn", "thin",
+                    f"the lattice missed {_thin_text(m)}"))
+        t = r.get("thin")
+        if t and (t["walls"] or t["gaps"]):
+            out.append(("warn", "thin-refine",
+                        f"still missed after {t['doublings']} halvings of "
+                        f"the cell: {_thin_text(t)}"))
+        elif t:
+            out.append(("info", "thin-refine",
+                        f"nothing missed at cell {t['cell']:.4g} mm "
+                        f"({t['doublings']} halvings)"))
     for label, same in r.get("identity", {}).items():
         if not same:
             out.append(("fail", "identity",
@@ -300,6 +370,12 @@ def judge(r):
                             f"({100 * off / r['volume_exact']:.2f}%), over "
                             f"0.1 cell x area"))
     return out
+
+
+def _thin_text(m):
+    return " and ".join(
+        f"{kind} thinner than a cell on {m[kind]} edges"
+        for kind in ("walls", "gaps") if m[kind])
 
 
 def _status(checks):

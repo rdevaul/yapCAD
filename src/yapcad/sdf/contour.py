@@ -513,7 +513,7 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
                  chunk=32, prune=True, backend=DEFAULT_BACKEND,
                  cell_mm=None, sampling="auto", adaptive=False,
                  levels=ADAPTIVE_LEVELS, tolerance=ADAPTIVE_TOLERANCE,
-                 balance=True):
+                 balance=True, diagnostics=None):
     """Mesh the surface of ``node`` by dual contouring.
 
     :param resolution: cells across the longest axis of the region.
@@ -554,6 +554,14 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
     :param balance: with ``adaptive``, refuse merges that leave a leaf more
         than one level coarser than a neighbour, which keeps triangles from
         fanning out where leaf sizes change.
+    :param diagnostics: a dict to fill with what the lattice missed, or
+        ``None``.  It gains ``"missed"``, a
+        :class:`yapcad.sdf.thin.Missed`: the walls and gaps thinner than a
+        cell that passed between lattice corners, which leave a mesh that
+        is closed and manifold but has holes in a thin wall, a thin tube in
+        pieces, or two parts fused across a narrow clearance.  Looking
+        costs a few field evaluations per edge near the surface; the mesh
+        is the same either way.
     :returns: a :class:`Mesh`.
 
     An empty :class:`Mesh` means the lattice found no surface, which is
@@ -591,6 +599,10 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
             backend=backend))
 
     _settle_zeros(node, lattice, origin, spacing, backend)
+    if diagnostics is not None:
+        from yapcad.sdf.thin import missed_features
+        diagnostics["missed"] = missed_features(node, lattice, origin,
+                                                spacing, backend)
 
     edge_idx = [lattice.crossings(axis) for axis in range(3)]
 

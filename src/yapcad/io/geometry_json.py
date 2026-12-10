@@ -105,7 +105,7 @@ def _sdf_mesh_parameters(construction: List[Any]) -> Dict[str, Any]:
     params: Dict[str, Any] = {"generatedFrom": "sdf"}
     if len(construction) >= 3 and isinstance(construction[2], dict):
         for key in ("method", "resolution", "padding", "bounds", "backend",
-                    "adaptive"):
+                    "adaptive", "thin"):
             if key in construction[2]:
                 params[key] = deepcopy(construction[2][key])
     return params
@@ -155,7 +155,7 @@ def _construction_from_sdf(record: Any, mesh_record: Dict[str, Any],
     meshing = {
         key: deepcopy(mesh_record[key])
         for key in ("method", "resolution", "padding", "bounds", "backend",
-                    "adaptive")
+                    "adaptive", "thin")
         if key in mesh_record
     }
     if meshing:
