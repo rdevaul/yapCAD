@@ -5,6 +5,21 @@ Changelog
 Unreleased
 ==========
 
+- Dual contouring no longer parts two unioned bodies that share a face on
+  a lattice plane, such as a fin standing on a plate.  The union of exact
+  distances is zero all across the shared face, and a zero sample counts
+  as outside, so a lattice plane landing on that face read as a sheet of
+  outside between the two.  The fin came out as a separate closed surface
+  with no defect to show for it, or, where it was narrower than the
+  existing seam repair could handle, left an open slit.  A corner whose
+  value is exactly zero now counts as inside when the field is negative a
+  millionth of a cell to either side of it along some axis.  A corner on a
+  real surface has material on one side only, so it's unaffected.  A
+  settled corner's value isn't a distance, so a crossing on an edge that
+  ends at one is found by bisection rather than interpolation.  Found
+  by the SDF mesher menagerie's fin gradient, which now meshes as one
+  surface with no defects, and at 0.1 mm to its exact volume.
+
 - ``manifold_defects`` now also counts **pinched** vertices: two sheets of
   the surface meeting at a single vertex, where every edge is used twice,
   so no edge count saw them.  The result dict gains a ``"pinched"`` key.
