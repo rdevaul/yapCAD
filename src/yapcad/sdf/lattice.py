@@ -79,6 +79,15 @@ class DenseLattice:
         as a tuple of index arrays in C order."""
         return np.nonzero(edge_crossings(self.values, axis))
 
+    def zeros(self):
+        """The corners whose value is exactly zero, as index arrays in C
+        order."""
+        return np.nonzero(self.values == 0.0)
+
+    def assign(self, ijk, values):
+        """Overwrite the values at corners ``ijk``."""
+        self.values[ijk] = values
+
 
 class BrickIndex:
     """Slots for a sparse set of points of an integer grid, in bricks.
@@ -248,3 +257,16 @@ class SparseLattice:
         flat = np.sort((ijk[0][crossing] * sy + ijk[1][crossing]) * sz
                        + ijk[2][crossing])
         return np.unravel_index(flat, self.shape)
+
+    def zeros(self):
+        """The corners held whose value is exactly zero, as index arrays in
+        C order."""
+        held = np.flatnonzero(self.values == 0.0)
+        ijk = self.index.points(held)
+        _, sy, sz = self.shape
+        flat = np.sort((ijk[0] * sy + ijk[1]) * sz + ijk[2])
+        return np.unravel_index(flat, self.shape)
+
+    def assign(self, ijk, values):
+        """Overwrite the values at corners ``ijk``, which must be held."""
+        self.values[self.index.slots(*ijk)] = values
