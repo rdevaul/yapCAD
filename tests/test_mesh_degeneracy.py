@@ -140,6 +140,63 @@ def test_write_stl_warns_when_float32_collapses_an_edge():
         write_stl(tri, io.BytesIO())
 
 
+def _cylinder_on_y(y0, y1, r):
+    """A cylinder on the Y axis through (0, *, 270), from y0 to y1."""
+    c = sdf.rotate(sdf.cylinder(r, y1 - y0), [1, 0, 0], 90.0)
+    return sdf.translate(c, [0.0, (y0 + y1) / 2, 270.0])
+
+
+#: A hub (r 30) with a boss (r 8) on one end and a bore (r 4.2) through
+#: both, reduced from a printed robot-arm part (#143).
+HUB = sdf.subtract(
+    sdf.union(_cylinder_on_y(-30, 15, 30), _cylinder_on_y(-45, -30, 8)),
+    _cylinder_on_y(-60, 60, 4.2))
+
+
+@pytest.mark.parametrize("adaptive", [False, True])
+def test_vertices_clamped_beside_a_seam_leave_no_micrometre_edges(adaptive):
+    # Cells either side of the lattice plane next to the seam where the
+    # boss meets the hub both clamp their vertices onto it, a few
+    # micrometres apart, on the bore wall.  At resolution 90 that left 4
+    # such edges (2 with adaptive); they are collapsed.
+    mesh = sdf.dual_contour(HUB, resolution=90, adaptive=adaptive)
+    V, F = np.asarray(mesh.vertices), np.asarray(mesh.triangles)
+    lo, hi = (np.asarray(b) for b in HUB.bounds)
+    cell = (hi - lo).max() / 90
+    T = V[F]
+    shortest = min(np.linalg.norm(T[:, i] - T[:, j], axis=1).min()
+                   for i, j in ((0, 1), (1, 2), (2, 0)))
+    assert shortest > 1e-3 * cell
+    assert not any(sdf.manifold_defects(mesh).values())
+    assert len(np.unique(F)) == len(V)
+
+
+def test_the_hub_stays_closed_in_float32_stl_wherever_it_sits():
+    # #143 as reported: two pads far from the hub set the bounds, and so
+    # where the lattice falls.  Its 3.5e-6 mm edges run along x, so 300 mm
+    # along x rounded them away -- 6 degenerate triangles -- and the
+    # simplified solid kept them.
+    pads = [sdf.translate(sdf.box([2, 2, 2]), p)
+            for p in ([-79, -44, 191], [149, 44, 349])]
+    part = sdf.simplify_solid(sdf.to_solid(sdf.union(HUB, *pads),
+                                           cell_mm=0.8))
+    for offset in (0.0, 300.0):
+        assert _stl_defects(translatesolid(part, [offset, 0.0, 0.0])) \
+            == (0, 0)
+
+
+def test_a_short_edge_that_cannot_be_collapsed_safely_is_kept():
+    # Collapsing any edge of a tetrahedron leaves two triangles on the same
+    # three vertices, which is not a surface: the edge stays.
+    from yapcad.sdf.contour import _collapse_short
+    V = np.array([[0.0, 0.0, 0.0], [1e-7, 0.0, 0.0], [0.0, 1.0, 0.0],
+                  [0.0, 0.0, 1.0]])
+    F = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+    tris, removed = _collapse_short(V, F, 1e-3)
+    assert not removed.any()
+    np.testing.assert_array_equal(tris, F)
+
+
 def test_the_field_miter_gear_has_no_degenerate_faces():
     from yapcad.gears.bevel import (StraightBevelGearSpec,
                                     make_straight_bevel_gear_sdf)

@@ -721,7 +721,7 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
         vertices, triangles, kept = _weld_coincident(
             vertices, triangles, cell_lo, centre, spacing)
         vertices, triangles, kept = _repair_degenerate(
-            vertices, triangles, kept)
+            vertices, triangles, kept, _SHORT_EDGE * spacing)
         vertices, triangles, kept = _split_pinched(
             vertices, triangles, kept, spacing)
         normals = _vertex_normals(node, vertices, normal_sum[kept], eps,
@@ -747,7 +747,7 @@ def dual_contour(node, resolution=64, bounds=None, padding=None,
             ata, atb_rel, btb_rel, mass, tally, levels=levels,
             tolerance=tolerance * spacing, balance=balance, cap=cap)
         mesh, kept = _assemble_leaves(node, leaves, quads, normal_sum, eps,
-                                      backend)
+                                      backend, _SHORT_EDGE * spacing)
         bad = np.union1d(kept[_defect_vertices(mesh)],
                          kept[_strayed_vertices(node, mesh, tolerance
                                                 * spacing, spacing,
@@ -820,9 +820,11 @@ def _inside(node, points, spacing, backend):
     return inside
 
 
-def _assemble_leaves(node, leaves, quads, normal_sum, eps, backend):
+def _assemble_leaves(node, leaves, quads, normal_sum, eps, backend,
+                     floor=0.0):
     """Mesh the leaves: the finest quads with their corners mapped to
-    leaves, collapsed, split, welded and flipped as the uniform mesh is.
+    leaves, collapsed, split, welded and flipped as the uniform mesh is,
+    with edges shorter than ``floor`` collapsed.
     Returns the mesh and, per vertex, the leaf it came from."""
     quads = [None if q is None else leaves.leaf_of[q] for q in quads]
     triangles = _emit_triangles_from_quads(quads, leaves.vertices)
@@ -833,7 +835,8 @@ def _assemble_leaves(node, leaves, quads, normal_sum, eps, backend):
     vertices, triangles, kept = _weld_coincident(
         leaves.vertices, triangles, leaves.cell_lo, leaves.centre,
         leaves.size[:, None])
-    vertices, triangles, kept = _repair_degenerate(vertices, triangles, kept)
+    vertices, triangles, kept = _repair_degenerate(vertices, triangles, kept,
+                                                   floor)
     normals = _vertex_normals(node, vertices, leaf_normals[kept], eps,
                               backend)
     return Mesh(vertices, normals, triangles), kept
@@ -1210,16 +1213,96 @@ def _flip_degenerate(vertices, triangles, rounds=8):
     return tris
 
 
+class _EdgeCollapse:
+    """Edge collapses on a triangle mesh, each made only where it is safe.
+
+    Merging ``v`` into ``u`` drops the two triangles on the edge between
+    them and moves ``v``'s other triangles to ``u``, which keeps its
+    position.  It is made only where the result stays a manifold (the link
+    condition: the only vertices both neighbour are the two opposite the
+    edge), no triangle round the merged vertex turns over or becomes
+    degenerate, and no triangle is duplicated.
+
+    Incidence is kept only round ``involved``, the vertices that can take
+    part.  ``tris[alive]`` is the mesh so far; ``removed`` flags the
+    vertices merged away, which no live triangle references.
+    """
+
+    def __init__(self, vertices, tris, involved):
+        self.vertices = vertices
+        self.tris = tris
+        self.alive = np.ones(len(tris), dtype=bool)
+        self.removed = np.zeros(len(vertices), dtype=bool)
+        self.incident = collections.defaultdict(set)
+        touch = np.flatnonzero(np.isin(tris, involved).any(axis=1))
+        for t in touch.tolist():
+            for v in tris[t].tolist():
+                self.incident[v].add(t)
+
+    def quality(self, t):
+        P = self.vertices[np.asarray(t)]
+        return _shape_quality(P[:, 0], P[:, 1], P[:, 2])
+
+    def normal(self, t):
+        P = self.vertices[np.asarray(t)]
+        return np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
+
+    def faces_of(self, v):
+        return {t for t in self.incident[v] if self.alive[t]}
+
+    def ring(self, v):
+        out = set()
+        for t in self.faces_of(v):
+            out.update(self.tris[t].tolist())
+        out.discard(v)
+        return out
+
+    def merge(self, u, v):
+        """Merge ``v`` into ``u`` if that is safe; True if it was made."""
+        tris, incident = self.tris, self.incident
+        if v not in incident or u not in incident:
+            return False
+        shared = self.faces_of(u) & self.faces_of(v)
+        if len(shared) != 2:
+            return False
+        opposite = set()
+        for s in shared:
+            opposite.update(tris[s].tolist())
+        opposite -= {u, v}
+        if len(opposite) != 2 or self.ring(u) & self.ring(v) != opposite:
+            return False
+        moved = sorted(self.faces_of(v) - shared)
+        new = [[u if x == v else x for x in tris[m].tolist()]
+               for m in moved]
+        if new:
+            if self.quality(new).min() < _DEGENERATE:
+                return False
+            if np.any(np.einsum("ij,ij->i", self.normal(new),
+                                self.normal(tris[moved])) <= 0.0):
+                return False
+            keep = {frozenset(tris[f].tolist())
+                    for f in self.faces_of(u) - shared}
+            if any(frozenset(n) in keep for n in new) or \
+                    len({frozenset(n) for n in new}) != len(new):
+                return False
+        for s in shared:
+            self.alive[s] = False
+        for m, n in zip(moved, new):
+            tris[m] = n
+            incident[u].add(m)
+        incident[v] = set()
+        self.removed[v] = True
+        return True
+
+
 def _collapse_degenerate(vertices, triangles):
     """Collapse what flipping left: a zero-area triangle whose flip would
     duplicate an edge that already exists.
 
     Its middle vertex lies on its longest edge, so merging it into the
     nearer end of that edge moves the surface by no more than that short
-    edge.  The merge is the usual edge collapse: the two triangles on the
-    short edge go, and it is made only where the result stays a manifold
-    (the link condition), no triangle round the merged vertex turns over
-    or becomes degenerate, and no triangle is duplicated.
+    edge.  The merge is the usual edge collapse, made only where it is safe
+    (:class:`_EdgeCollapse`).
 
     Returns ``(triangles, removed)``: ``removed`` flags the vertices merged
     away, which no triangle references any more.
@@ -1228,39 +1311,14 @@ def _collapse_degenerate(vertices, triangles):
     removed = np.zeros(len(vertices), dtype=bool)
     if tris.size == 0:
         return tris, removed
-    alive = np.ones(len(tris), dtype=bool)
-
-    def quality(t):
-        P = vertices[np.asarray(t)]
-        return _shape_quality(P[:, 0], P[:, 1], P[:, 2])
-
-    def normal(t):
-        P = vertices[np.asarray(t)]
-        return np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
-
-    bad = np.flatnonzero(quality(tris) < _DEGENERATE)
+    P = vertices[tris]
+    bad = np.flatnonzero(_shape_quality(P[:, 0], P[:, 1], P[:, 2])
+                         < _DEGENERATE)
     if bad.size == 0:
         return tris, removed
-    # Incidence, only round the vertices that can take part.
-    involved = np.unique(tris[bad])
-    touch = np.flatnonzero(np.isin(tris, involved).any(axis=1))
-    incident = collections.defaultdict(set)
-    for t in touch.tolist():
-        for v in tris[t].tolist():
-            incident[v].add(t)
-
-    def faces_of(v):
-        return {t for t in incident[v] if alive[t]}
-
-    def ring(v):
-        out = set()
-        for t in faces_of(v):
-            out.update(tris[t].tolist())
-        out.discard(v)
-        return out
-
+    edit = _EdgeCollapse(vertices, tris, np.unique(tris[bad]))
     for t in bad.tolist():
-        if not alive[t] or quality(tris[t:t + 1])[0] >= _DEGENERATE:
+        if not edit.alive[t] or edit.quality(tris[t:t + 1])[0] >= _DEGENERATE:
             continue
         tri = tris[t].tolist()
         lengths = [np.sum((vertices[tri[(k + 1) % 3]] - vertices[tri[k]])
@@ -1269,50 +1327,70 @@ def _collapse_degenerate(vertices, triangles):
         a, b, c = tri[k], tri[(k + 1) % 3], tri[(k + 2) % 3]
         ends = sorted((a, b), key=lambda u: np.sum((vertices[u]
                                                     - vertices[c]) ** 2))
-        for u in ends:
-            v = c
-            if v not in incident or u not in incident:
-                continue
-            shared = faces_of(u) & faces_of(v)
-            if len(shared) != 2:
-                continue
-            opposite = set()
-            for s in shared:
-                opposite.update(tris[s].tolist())
-            opposite -= {u, v}
-            if len(opposite) != 2 or ring(u) & ring(v) != opposite:
-                continue
-            moved = sorted(faces_of(v) - shared)
-            new = [[u if x == v else x for x in tris[m].tolist()]
-                   for m in moved]
-            if new:
-                if quality(new).min() < _DEGENERATE:
-                    continue
-                if np.any(np.einsum("ij,ij->i", normal(new),
-                                    normal(tris[moved])) <= 0.0):
-                    continue
-                keep = {frozenset(tris[f].tolist())
-                        for f in faces_of(u) - shared}
-                if any(frozenset(n) in keep for n in new) or \
-                        len({frozenset(n) for n in new}) != len(new):
-                    continue
-            for s in shared:
-                alive[s] = False
-            for m, n in zip(moved, new):
-                tris[m] = n
-                incident[u].add(m)
-            incident[v] = set()
-            removed[v] = True
+        if any(edit.merge(u, c) for u in ends):
+            continue
+    return tris[edit.alive], edit.removed
+
+
+#: An edge shorter than this fraction of a cell is collapsed: 1e-3 of a
+#: cell, so the surface moves by no more than that.
+_SHORT_EDGE = 1e-3
+
+
+def _collapse_short(vertices, triangles, floor):
+    """Collapse edges shorter than ``floor``.
+
+    Two cells either side of a lattice plane can both clamp their vertices
+    onto it a few micrometres apart -- next to a crease just outside the
+    cell, such as the seam where two unioned parts meet (#143).  The
+    triangles on that edge are not degenerate, but storing the mesh as
+    float32 merges the two vertices once the part sits far enough from the
+    origin, and the file is then not closed.  Collapsing the edge, where
+    that is safe (:class:`_EdgeCollapse`), moves the surface by less than
+    ``floor``.  An edge that cannot be collapsed is kept.
+
+    Returns ``(triangles, removed)``, as :func:`_collapse_degenerate` does.
+    """
+    tris = np.asarray(triangles).copy()
+    removed = np.zeros(len(vertices), dtype=bool)
+    # A collapse can leave another short edge at the merged vertex, whose
+    # neighbourhood the next round sees afresh.
+    for _ in range(4):
+        if tris.size == 0:
             break
-    return tris[alive], removed
+        edges = np.concatenate(
+            [tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
+        length = np.linalg.norm(vertices[edges[:, 0]]
+                                - vertices[edges[:, 1]], axis=1)
+        short = np.flatnonzero(length < floor)
+        if short.size == 0:
+            break
+        edges, first = np.unique(np.sort(edges[short], axis=1), axis=0,
+                                 return_index=True)
+        edges = edges[np.argsort(length[short][first], kind="stable")]
+        edit = _EdgeCollapse(vertices, tris, np.unique(edges))
+        merged = False
+        for u, v in edges.tolist():
+            if edit.removed[u] or edit.removed[v]:
+                continue
+            merged |= edit.merge(u, v) or edit.merge(v, u)
+        tris = tris[edit.alive]
+        removed |= edit.removed
+        if not merged:
+            break
+    return tris, removed
 
 
-def _repair_degenerate(vertices, triangles, kept):
-    """Flip, then collapse, zero-area triangles; drop the vertices a
-    collapse merged away.  ``kept`` (input vertex of each vertex) is
-    narrowed to match, so per-vertex arrays can follow."""
+def _repair_degenerate(vertices, triangles, kept, floor=0.0):
+    """Flip, then collapse, zero-area triangles; collapse edges shorter
+    than ``floor``; drop the vertices a collapse merged away.  ``kept``
+    (input vertex of each vertex) is narrowed to match, so per-vertex
+    arrays can follow."""
     triangles = _flip_degenerate(vertices, triangles)
     triangles, removed = _collapse_degenerate(vertices, triangles)
+    if floor > 0.0:
+        triangles, short = _collapse_short(vertices, triangles, floor)
+        removed |= short
     if not removed.any():
         return vertices, triangles, kept
     survive = np.flatnonzero(~removed)
