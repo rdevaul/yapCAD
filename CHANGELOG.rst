@@ -5,6 +5,18 @@ Changelog
 Unreleased
 ==========
 
+- Dual contouring collapses edges shorter than a thousandth of a cell
+  (#143).  Two cells either side of a lattice plane could both clamp
+  their vertices onto it a few micrometres apart, next to a crease just
+  outside the cell such as the seam where two unioned parts meet.  The
+  triangles on that edge were sound, so neither the weld nor the
+  degenerate-triangle repair touched them, and ``simplify_solid`` kept
+  them; but written as float32 STL far enough from the origin, the two
+  vertices rounded to one and the file was not closed.  A hub written
+  300 mm along x lost 6 triangles this way.  The collapse is made only
+  where the mesh stays a manifold, as the other collapses are, and moves
+  the surface by less than the edge.  Meshing takes 3 to 5 percent longer.
+
 - Fastener threads are modelled to the standard, and can be given a
   clearance for the process that makes them.  A printed M4 to M10 bolt
   would barely enter its nut, and the model was why: the bolt's flanks
