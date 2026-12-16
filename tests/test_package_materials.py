@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from yapcad.assembly import Assembly, PartDefinition
 from yapcad.geom3d_util import prism
@@ -16,7 +17,6 @@ from yapcad.package import (
     validate_package,
 )
 from yapcad.package.core import material_entry_from_metadata
-from yapcad.package.viewer import _collect_triangles
 
 
 def _solid(**material):
@@ -152,6 +152,11 @@ def test_string_ids_unchanged_and_not_shadowed(tmp_path: Path):
 
 
 def test_viewer_buckets_object_material_by_id(tmp_path: Path):
+    # The viewer needs pyglet, which needs a display: skip without one.
+    try:
+        from yapcad.package.viewer import _collect_triangles
+    except Exception as exc:  # ImportError, or pyglet's NoSuchDisplayException
+        pytest.skip(f"package viewer unavailable: {exc}")
     manifest = create_package_from_entities(
         [_solid(name="PLA", grade="black")], tmp_path / "pkg.ycpkg",
         name="part", version="0.1.0",
