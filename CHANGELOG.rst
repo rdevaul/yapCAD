@@ -5,6 +5,24 @@ Changelog
 Unreleased
 ==========
 
+- A solid whose ``material`` is an object can be packaged.  The metadata
+  namespace describes a material as an object (name, grade, standard,
+  ...), and ``set_material`` builds one, but the package builder took
+  ``material`` to be an id into the manifest's ``materials`` table, and
+  ``create_package_from_entities`` failed with ``unhashable type:
+  'dict'``; so did a DSL ``@meta(material={...})``.  Both forms are now
+  accepted.  A string is still an id.  An object is entered in the
+  ``materials`` table under an id from its name and grade
+  (``6061-T6``, ``PLA-black``), and the solid's entry in the packaged
+  geometry refers to that id, so the viewer, the validator and an
+  assembly's components see an id either way.  Identical objects share
+  one entry; a different object that would take an id already in use
+  gets a suffix from a hash of its content.  The object's fields are
+  mapped onto the material schema -- ``standard`` and ``grade`` to
+  ``source.standard``, a supplier to ``source.vendor``,
+  ``density_kg_m3`` to ``properties.density`` -- and any others are
+  kept.  The solid in memory is not changed.
+
 - Dual contouring collapses edges shorter than a thousandth of a cell
   (#143).  Two cells either side of a lattice plane could both clamp
   their vertices onto it a few micrometres apart, next to a crease just
