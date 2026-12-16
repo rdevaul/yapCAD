@@ -9,6 +9,7 @@ import json
 import math
 import re
 import uuid
+from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
@@ -67,7 +68,8 @@ def _collect_material_refs(entities: Iterable[list]) -> List[str]:
         else:
             continue
         mat_ref = meta.get("material")
-        if mat_ref and mat_ref not in seen:
+        # String ids only; object-valued materials go to _MaterialTable.
+        if isinstance(mat_ref, str) and mat_ref and mat_ref not in seen:
             refs.append(mat_ref)
             seen.add(mat_ref)
     return refs
@@ -82,8 +84,221 @@ def _ensure_subdirs(root: Path) -> None:
         (root / sub).mkdir(parents=True, exist_ok=True)
 
 
-def _serialize_geometry(entities: Sequence[list], target: Path, root: Path) -> Dict[str, Any]:
+_MATERIAL_ID_UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
+# Material-schema sections an object may already carry in schema form.
+_MATERIAL_SCHEMA_SECTIONS = (
+    "classification", "properties", "manufacturing", "visual",
+)
+# Metadata-namespace keys that material_entry_from_metadata maps.
+_MATERIAL_NAMESPACE_KEYS = {
+    "name", "standard", "grade", "density_kg_m3", "source",
+}
+
+
+def _material_canonical(value: Dict[str, Any]) -> str:
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), default=str
+    )
+
+
+def _material_base_id(value: Dict[str, Any]) -> str:
+    """Readable id from an object material's name and grade."""
+    name = str(value.get("name") or "").strip()
+    grade = str(value.get("grade") or "").strip()
+    if name and grade:
+        if name.lower() in grade.lower():
+            label = grade
+        elif grade.lower() in name.lower():
+            label = name
+        else:
+            label = f"{name}-{grade}"
+    else:
+        label = name or grade or str(value.get("standard") or "")
+    slug = _MATERIAL_ID_UNSAFE.sub("-", label).strip("-._")
+    return slug or "material"
+
+
+def material_entry_from_metadata(value: Dict[str, Any]) -> Dict[str, Any]:
+    """Map a metadata-namespace ``material`` object onto a materials entry.
+
+    ``name`` is kept as is; ``standard`` (``"ASTM B209-14"``) and ``grade``
+    become ``source.standard`` (body, designation, and the full string as
+    ``reference``); a supplier string in ``source`` becomes
+    ``source.vendor.name``; ``density_kg_m3`` becomes ``properties.density``.
+    Schema sections the object already carries (``source`` as a dict,
+    ``classification``, ``properties``, ``manufacturing``, ``visual``) are
+    copied, and any other key is kept verbatim at the top level.
+    """
+    entry: Dict[str, Any] = {}
+    if value.get("name") is not None:
+        entry["name"] = value["name"]
+
+    raw_source = value.get("source")
+    grade = value.get("grade")
+    if isinstance(raw_source, dict):
+        source: Dict[str, Any] = deepcopy(raw_source)
+    else:
+        source = {}
+        standard = value.get("standard")
+        if isinstance(standard, dict):
+            source["type"] = "standard"
+            source["standard"] = deepcopy(standard)
+        elif standard:
+            body, _, rest = str(standard).strip().partition(" ")
+            block: Dict[str, Any] = {"body": body}
+            designation = grade or rest.strip()
+            if designation:
+                block["designation"] = designation
+            block["reference"] = str(standard)
+            source["type"] = "standard"
+            source["standard"] = block
+        if raw_source:
+            source.setdefault("type", "vendor")
+            source["vendor"] = {"name": raw_source}
+        if not source:
+            source["type"] = "custom"
+            custom: Dict[str, Any] = {"notes": "From solid metadata"}
+            if grade:
+                custom["grade"] = grade
+            source["custom"] = custom
+    entry["source"] = source
+
+    for section in _MATERIAL_SCHEMA_SECTIONS:
+        if section in value:
+            entry[section] = deepcopy(value[section])
+    density = value.get("density_kg_m3")
+    if density is not None:
+        properties = entry.setdefault("properties", {})
+        if isinstance(properties, dict):
+            properties.setdefault(
+                "density", {"value": float(density), "unit": "kg/m3"}
+            )
+
+    for key, item in value.items():
+        if key in _MATERIAL_NAMESPACE_KEYS or key in _MATERIAL_SCHEMA_SECTIONS:
+            continue
+        entry.setdefault(key, deepcopy(item))
+    return entry
+
+
+class _MaterialTable:
+    """Registers object-valued materials under deterministic ids.
+
+    A string material stays an id into the ``materials`` table.  An object
+    (the metadata-namespace form ``set_material`` builds) is registered once
+    per distinct content, under an id from its name and grade.  An object
+    whose id is already taken -- by a different object, by a string
+    reference, or by an entry the caller supplied -- gets a suffix from a
+    hash of its content.
+    """
+
+    def __init__(self, reserved: Iterable[str] = ()):
+        self.entries: Dict[str, Dict[str, Any]] = {}
+        self._ids: Dict[str, str] = {}
+        self._reserved = set(reserved)
+
+    def ref(self, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        key = _material_canonical(value)
+        if key in self._ids:
+            return self._ids[key]
+        base = _material_base_id(value)
+        digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+        material_id = base
+        length = 8
+        while material_id in self._reserved or material_id in self.entries:
+            material_id = f"{base}-{digest[:length]}"
+            length += 4
+        self._ids[key] = material_id
+        self.entries[material_id] = material_entry_from_metadata(value)
+        return material_id
+
+    def rewrite_doc(self, doc: Dict[str, Any]) -> None:
+        """Replace object materials in a geometry document with their ids.
+
+        Each metadata record changed is copied first: surface records in the
+        document can be the live dicts of the caller's entities.
+        """
+        for entity in doc.get("entities", []):
+            meta = entity.get("metadata")
+            if not isinstance(meta, dict):
+                continue
+            changed = False
+            if isinstance(meta.get("material"), dict):
+                meta = dict(meta)
+                meta["material"] = self.ref(meta["material"])
+                changed = True
+            compound = meta.get("compound")
+            children = None
+            if isinstance(compound, dict):
+                children = compound.get("children")
+            if isinstance(children, list) and any(
+                _has_object_material(child) for child in children
+            ):
+                new_children = []
+                for child in children:
+                    if _has_object_material(child):
+                        child = dict(child)
+                        child["material"] = self.ref(child["material"])
+                    new_children.append(child)
+                meta = dict(meta)
+                meta["compound"] = dict(compound, children=new_children)
+                changed = True
+            if changed:
+                entity["metadata"] = meta
+
+
+def _has_object_material(record: Any) -> bool:
+    return isinstance(record, dict) and isinstance(record.get("material"), dict)
+
+
+def _string_material_refs(entities: Iterable[Any]) -> List[str]:
+    """String material ids on solids, their surfaces and compound children."""
+    refs: List[str] = []
+
+    def add(value: Any) -> None:
+        if isinstance(value, str) and value and value not in refs:
+            refs.append(value)
+
+    for entity in entities:
+        if issolid(entity):
+            meta = get_solid_metadata(entity, create=False) or {}
+            for surface in entity[1] or []:
+                surface_meta = get_surface_metadata(surface, create=False)
+                add((surface_meta or {}).get("material"))
+            compound = meta.get("compound")
+            if isinstance(compound, dict):
+                for child in compound.get("children") or []:
+                    if isinstance(child, dict):
+                        add(child.get("material"))
+        elif issurface(entity):
+            meta = get_surface_metadata(entity, create=False) or {}
+        else:
+            continue
+        add(meta.get("material"))
+    return refs
+
+
+def _merge_materials(
+    base: Optional[Dict[str, Dict[str, Any]]], table: _MaterialTable,
+) -> Optional[Dict[str, Dict[str, Any]]]:
+    """Add the registered object materials, never replacing an entry."""
+    if not table.entries:
+        return base
+    merged = dict(base or {})
+    for material_id, entry in table.entries.items():
+        merged.setdefault(material_id, entry)
+    return merged
+
+
+def _serialize_geometry(
+    entities: Sequence[list], target: Path, root: Path,
+    materials: Optional[_MaterialTable] = None,
+) -> Dict[str, Any]:
     doc = geometry_to_json(entities)
+    if materials is not None:
+        materials.rewrite_doc(doc)
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("w", encoding="utf-8") as fp:
         json.dump(doc, fp, indent=2, sort_keys=False)
@@ -239,8 +454,13 @@ def create_package_from_entities(
         root.mkdir(parents=True)
 
     _ensure_subdirs(root)
+    material_table = _MaterialTable(
+        list(materials or {}) + _string_material_refs(entities)
+    )
     primary_path = root / "geometry" / "primary.json"
-    geometry_info = _serialize_geometry(entities, primary_path, root)
+    geometry_info = _serialize_geometry(
+        entities, primary_path, root, material_table
+    )
     geometry_info["hash"] = _compute_hash(primary_path, hash_algorithm)
 
     tags = _collect_tags(entities)
@@ -279,6 +499,9 @@ def create_package_from_entities(
             }
             for ref in material_refs
         }
+    merged = _merge_materials(manifest_data.get("materials"), material_table)
+    if merged:
+        manifest_data["materials"] = merged
     manifest = PackageManifest(root=root, data=manifest_data)
     manifest.save()
     return manifest
@@ -505,9 +728,18 @@ def create_package_from_assembly(
         root.mkdir(parents=True)
     _ensure_subdirs(root)
 
+    material_table = _MaterialTable(
+        list(materials or {})
+        + _string_material_refs(assembly.geometry.values())
+        + [
+            definition.material for definition in assembly.parts.values()
+            if isinstance(getattr(definition, "material", None), str)
+        ]
+    )
     primary_path = root / "geometry" / "primary.json"
     primary_info = _serialize_geometry(
-        [assembly.compound_geometry(strict=False)], primary_path, root
+        [assembly.compound_geometry(strict=False)], primary_path, root,
+        material_table,
     )
     primary_info["hash"] = _compute_hash(primary_path, hash_algorithm)
 
@@ -517,6 +749,8 @@ def create_package_from_assembly(
     instances: List[Dict[str, Any]] = []
     for instance_name, definition in assembly.parts.items():
         record = _component_record(definition)
+        if "material" in record:
+            record["material"] = material_table.ref(record["material"])
         component_id = record["id"]
         has_geometry = instance_name in assembly.geometry
         if component_id not in component_by_id:
@@ -526,7 +760,7 @@ def create_package_from_assembly(
                 component_path = root / "geometry" / "entities" / f"{component_id}.json"
                 geometry_info = _serialize_geometry(
                     [assembly.get_part_geometry(instance_name, positioned=False)],
-                    component_path, root,
+                    component_path, root, material_table,
                 )
                 geometry_info["hash"] = _compute_hash(component_path, hash_algorithm)
                 record["geometry"] = geometry_info
@@ -602,6 +836,7 @@ def create_package_from_assembly(
         material_refs = sorted({
             component["material"] for component in components
             if component.get("material")
+            and component["material"] not in material_table.entries
         })
         if material_refs:
             manifest_data["materials"] = {
@@ -620,6 +855,9 @@ def create_package_from_assembly(
                 }
                 for material_ref in material_refs
             }
+    merged = _merge_materials(manifest_data.get("materials"), material_table)
+    if merged:
+        manifest_data["materials"] = merged
     manifest = PackageManifest(root=root, data=manifest_data)
     manifest.save()
     return manifest
