@@ -38,7 +38,6 @@ from .types import (
 )
 from .symbols import (
     SymbolTable, Symbol, SymbolKind, FunctionSignature,
-    get_method_signature,
 )
 from .meta_apply import (
     _ASSEMBLY_SCALAR_FIELDS,
@@ -312,9 +311,12 @@ class TypeChecker:
         """
         _KNOWN_NAMESPACES = {
             "assembly", "operation", "component", "manufacturing",
-            "procurement", "pmi",
+            "procurement", "pmi", "magnet",
         }
-        _KNOWN_ROOT_FIELDS = {"layer", "tags", "material"}
+        # ``magnet`` is stored verbatim in the metadata root and carried
+        # into compound children (docs/metadata_namespace.rst, section 6a),
+        # either whole (magnet={...}) or field by field (magnet.Br_T=...).
+        _KNOWN_ROOT_FIELDS = {"layer", "tags", "material", "magnet"}
 
         _ASSEMBLY_KNOWN = (
             _ASSEMBLY_SCALAR_FIELDS | set(_ASSEMBLY_LIST_HELPERS.keys())
@@ -998,6 +1000,23 @@ class TypeChecker:
                 if arg_types:
                     return_type = ListType(arg_types[0])
 
+        if sig.name in ('min', 'max'):
+            # Variadic: every argument past the declared ones is a number
+            # too, and, as at run time, the result is an int only when every
+            # argument is.
+            for arg, arg_type in zip(expr.arguments[len(sig.params):],
+                                     arg_types[len(sig.params):]):
+                if (arg_type != ERROR
+                        and not FLOAT.is_assignable_from(arg_type)):
+                    self._error(
+                        f"Function '{sig.name}' expects numbers, "
+                        f"got '{arg_type}'",
+                        arg.span,
+                        "E272",
+                    )
+            if arg_types and all(t == INT for t in arg_types):
+                return_type = INT
+
         return return_type
 
     def _check_recursion(self, module: Module) -> None:
@@ -1114,34 +1133,32 @@ class TypeChecker:
             self._error(ambiguous, expr.span, "E291")
             return ERROR
 
+        # Method-call syntax on a value (``s.translate(...)``) is not
+        # supported: the runtime has no methods, so a call the checker let
+        # through would only fail when the program ran.  The receiver and
+        # arguments are still checked so their own errors are reported.
         obj_type = self._check_expression(expr.object)
+        for arg in expr.arguments:
+            self._check_expression(arg)
+        for arg in expr.named_arguments.values():
+            self._check_expression(arg)
 
-        # Get method signature
-        method_sig = get_method_signature(obj_type, expr.method)
-        if method_sig is None:
-            if obj_type != ERROR:
-                self._error(
-                    f"Type '{obj_type}' has no method '{expr.method}'",
-                    expr.span,
-                    "E280"
-                )
-            return ERROR
-
-        # Check arguments
-        for i, arg in enumerate(expr.arguments):
-            arg_type = self._check_expression(arg)
-            if i < len(method_sig.params):
-                param_name, param_type, _ = method_sig.params[i]
-                if not param_type.is_assignable_from(arg_type):
-                    if arg_type != ERROR:
-                        self._error(
-                            f"Method argument '{param_name}' expects '{param_type}', "
-                            f"got '{arg_type}'",
-                            arg.span,
-                            "E281"
-                        )
-
-        return method_sig.return_type
+        receiver = (expr.object.name if isinstance(expr.object, Identifier)
+                    else "value")
+        if self.symbols.lookup_builtin(expr.method) is not None:
+            hint = (f"use the function form instead, e.g. "
+                    f"{expr.method}({receiver}, ...)")
+        else:
+            hint = "call a built-in function with the value as an argument"
+        type_text = ("" if obj_type in (ERROR, UNKNOWN)
+                     else f" on '{obj_type}'")
+        self._error(
+            f"Method calls are not supported: "
+            f"'.{expr.method}(...)'{type_text}; {hint}",
+            expr.span,
+            "E280",
+        )
+        return ERROR
 
     def _check_member_access(self, expr: MemberAccess) -> Type:
         """Check member access (e.g., point.x)."""

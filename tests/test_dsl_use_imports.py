@@ -246,10 +246,10 @@ def test_a_variable_wins_over_an_import_namespace(tmp_path):
     The library below defines a command called ``translate`` and is aliased
     to ``s``, while ``s`` is also a local solid. ``s.translate(...)`` has to
     be read as a method on the solid. It is asserted through the diagnostic
-    because the checker knows a signature for ``solid.translate`` that takes
-    a vector: a complaint about that argument proves the method path was
-    taken, where capture by the import would have type-checked cleanly
-    against ``translate(r: float)`` and quietly produced a cylinder.
+    because method calls on values are rejected: that complaint proves the
+    method path was taken, where capture by the import would have
+    type-checked cleanly against ``translate(r: float)`` and quietly
+    produced a cylinder.
     """
     write(tmp_path, "lib.dsl", """module lib
 
@@ -265,7 +265,7 @@ command PART() -> solid:
 """)
     result = run_file(main, "PART")
     assert not result.success
-    assert "Method argument" in result.error_message
+    assert "Method calls are not supported" in result.error_message
 
 
 def test_a_namespaced_call_resolves_without_a_shadowing_variable(tmp_path):

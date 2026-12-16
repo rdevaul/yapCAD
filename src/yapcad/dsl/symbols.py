@@ -15,8 +15,8 @@ from .types import (
     POINT, POINT2D, POINT3D, VECTOR, VECTOR2D, VECTOR3D, TRANSFORM,
     LINE_SEGMENT, ARC, CIRCLE, ELLIPSE, PARABOLA, HYPERBOLA,
     CATMULLROM, NURBS, BEZIER,
-    PATH2D, PATH3D, PROFILE2D, REGION2D, LOOP3D,
-    SURFACE, SHELL, SOLID, DICT, ASSEMBLY,
+    PATH2D, PATH3D, REGION2D,
+    SURFACE, SOLID, DICT, ASSEMBLY, EDGE,
     make_list_type, make_optional_type,
 )
 from .tokens import SourceSpan
@@ -219,15 +219,6 @@ class SymbolTable:
         ], FLOAT)
 
         # Tier 3: Path/Region operations
-        self._register_builtin("path", [
-            ("segments", make_list_type(UNKNOWN), None),  # list of curves
-        ], PATH2D)  # Returns path2d or path3d based on input
-
-        self._register_builtin("join", [
-            ("p1", PATH2D, None),
-            ("p2", PATH2D, None),
-        ], PATH2D)
-
         # Path3D constructors for sweep operations (variadic)
         self._register_builtin("make_path3d", [
             ("segment", PATH3D, None),
@@ -254,10 +245,6 @@ class SymbolTable:
             ("end", POINT3D, None),
             ("flip", BOOL, None),
         ], PATH3D)
-
-        self._register_builtin("close", [("p", PROFILE2D, None)], REGION2D)
-        self._register_builtin("closeC0", [("p", PROFILE2D, None)], REGION2D)
-        self._register_builtin("closeC1", [("p", PROFILE2D, None)], REGION2D)
 
         self._register_builtin("rectangle", [
             ("width", FLOAT, None),
@@ -327,25 +314,6 @@ class SymbolTable:
             ("spline", UNKNOWN, None),
             ("segments", INT, "optional"),
         ], REGION2D)
-
-        # Tier 4: Surface operations
-        self._register_builtin("planar_surface", [
-            ("boundary", LOOP3D, None),
-        ], SURFACE)
-
-        self._register_builtin("cylindrical_surface", [
-            ("axis", VECTOR3D, None),
-            ("radius", FLOAT, None),
-            ("height", FLOAT, None),
-        ], SURFACE)
-
-        self._register_builtin("loft_surface", [
-            ("profiles", make_list_type(PATH3D), None),
-        ], SURFACE)
-
-        self._register_builtin("shell", [
-            ("surfaces", make_list_type(SURFACE), None),
-        ], SHELL)
 
         # Tier 5: Solid operations
         self._register_builtin("extrude", [
@@ -555,17 +523,7 @@ class SymbolTable:
             ("s", SOLID, None),
             ("plane_point", POINT3D, None),
             ("plane_normal", VECTOR3D, None),
-        ], SOLID)  # Returns list but typed as SOLID for now (first half)
-
-        # Planet gear with integrated hub - eliminates tooth root holes
-        # Hub fills from bore to dedendum radius, full face width
-        self._register_builtin("planet_gear_with_hub", [
-            ("teeth", INT, None),
-            ("module_mm", FLOAT, None),
-            ("face_width", FLOAT, None),
-            ("helix_angle", FLOAT, None),
-            ("bore_diameter", FLOAT, None),
-        ], SOLID)
+        ], make_list_type(SOLID))  # [-normal side half, +normal side half]
 
         # Fasteners - hex bolts and nuts from catalog
         # Metric fasteners (ISO 4014/4017 bolts, ISO 4032 nuts)
@@ -616,6 +574,8 @@ class SymbolTable:
             ("up_direction", POINT3D, None),   # "Up" direction on surface (text baseline to top)
             ("max_width", FLOAT, None),        # Maximum text width in mm
             ("depth", FLOAT, None),            # How far text protrudes from surface
+            ("margin", FLOAT, "optional"),     # Gap from surface, default 0
+            ("font", STRING, "optional"),      # Font path or name
         ], SOLID)
 
         # Boolean operations (variadic)
@@ -661,6 +621,70 @@ class SymbolTable:
 
         self._register_builtin("chamfer", [
             ("s", SOLID, None),
+            ("distance", FLOAT, None),
+        ], SOLID)
+
+        # BREP edge selection and selective finishing (OCC only).  The
+        # selectors return list<edge>; the defaults noted here are the
+        # runtime's when the optional argument is left out.
+        edges = make_list_type(EDGE)
+        self._register_builtin("select_vertical_edges", [
+            ("s", SOLID, None),
+            ("tolerance", FLOAT, "optional"),  # degrees, default 1.0
+        ], edges)
+        self._register_builtin("select_horizontal_edges", [
+            ("s", SOLID, None),
+            ("tolerance", FLOAT, "optional"),  # degrees, default 1.0
+        ], edges)
+        self._register_builtin("select_edges_by_direction", [
+            ("s", SOLID, None),
+            ("direction", VECTOR3D, None),
+            ("tolerance", FLOAT, "optional"),  # degrees, default 1.0
+        ], edges)
+        self._register_builtin("select_edges_by_length", [
+            ("s", SOLID, None),
+            ("min_length", FLOAT, "optional"),  # default: no lower bound
+            ("max_length", FLOAT, "optional"),  # default: no upper bound
+        ], edges)
+        self._register_builtin("select_edges_at_z", [
+            ("s", SOLID, None),
+            ("z", FLOAT, None),
+            ("tolerance", FLOAT, "optional"),  # default 0.001
+        ], edges)
+        self._register_builtin("select_edges_in_z_range", [
+            ("s", SOLID, None),
+            ("z_min", FLOAT, None),
+            ("z_max", FLOAT, None),
+            ("tolerance", FLOAT, "optional"),  # default 0.001
+        ], edges)
+        self._register_builtin("select_top_edges", [
+            ("s", SOLID, None),
+            ("tolerance", FLOAT, "optional"),  # default 0.001
+        ], edges)
+        self._register_builtin("select_bottom_edges", [
+            ("s", SOLID, None),
+            ("tolerance", FLOAT, "optional"),  # default 0.001
+        ], edges)
+        self._register_builtin("union_edges", [
+            ("a", edges, None),
+            ("b", edges, None),
+        ], edges)
+        self._register_builtin("intersect_edges", [
+            ("a", edges, None),
+            ("b", edges, None),
+        ], edges)
+        self._register_builtin("subtract_edges", [
+            ("a", edges, None),
+            ("b", edges, None),
+        ], edges)
+        self._register_builtin("fillet_edges", [
+            ("s", SOLID, None),
+            ("edges", edges, None),
+            ("radius", FLOAT, None),
+        ], SOLID)
+        self._register_builtin("chamfer_edges", [
+            ("s", SOLID, None),
+            ("edges", edges, None),
             ("distance", FLOAT, None),
         ], SOLID)
 
@@ -797,8 +821,12 @@ class SymbolTable:
         self._register_builtin("atan2", [("y", FLOAT, None), ("x", FLOAT, None)], FLOAT)
         self._register_builtin("sqrt", [("x", FLOAT, None)], FLOAT)
         self._register_builtin("abs", [("x", FLOAT, None)], FLOAT)
-        self._register_builtin("min", [("a", FLOAT, None), ("b", FLOAT, None)], FLOAT)
-        self._register_builtin("max", [("a", FLOAT, None), ("b", FLOAT, None)], FLOAT)
+        # min/max take one or more numbers; the result is an int when every
+        # argument is (see the return-type inference in the checker).
+        for name in ("min", "max"):
+            self._register_builtin(
+                name, [("a", FLOAT, None), ("b", FLOAT, "optional")],
+                FLOAT, is_variadic=True)
         self._register_builtin("radians", [("degrees", FLOAT, None)], FLOAT)
         self._register_builtin("degrees", [("radians", FLOAT, None)], FLOAT)
         self._register_builtin("floor", [("x", FLOAT, None)], INT)
@@ -856,7 +884,6 @@ class SymbolTable:
         # Utility
         self._register_builtin("is_empty", [("s", SOLID, None)], BOOL)
         self._register_builtin("empty_solid", [], SOLID)
-        self._register_builtin("empty_region", [], REGION2D)
 
         # ---------------------------------------------------------------
         # Assembly builtins (Phase 2 + 3 of yapcad-assembly-integration)

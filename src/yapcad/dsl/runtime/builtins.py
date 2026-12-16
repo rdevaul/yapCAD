@@ -4820,5 +4820,9 @@ def call_method(type_name: str, method_name: str, receiver: Value, args: List[Va
     registry = get_builtin_registry()
     method = registry.get_method(type_name, method_name)
     if method is None:
-        raise RuntimeError(f"Unknown method: {type_name}.{method_name}")
+        raise RuntimeError(
+            f"Method calls are not supported: "
+            f"'{type_name}.{method_name}(...)'; "
+            f"use the function form instead, e.g. {method_name}(value, ...)"
+        )
     return method.implementation(receiver, *args)
