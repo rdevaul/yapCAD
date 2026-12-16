@@ -325,8 +325,10 @@ class TestTypeCheckerValid:
         """)
         assert not result.has_errors
 
-    def test_method_call(self):
-        """Test method call on solids."""
+    def test_method_call_is_rejected(self):
+        """Method-call syntax is not supported in 1.2.0: the runtime has no
+        methods, so the checker must refuse it rather than pass a program
+        that fails when run, and it points at the function form."""
         result = check_source("""
             command BOOLEAN_TEST() -> solid {
                 let a: solid = box(10.0, 10.0, 10.0);
@@ -335,7 +337,11 @@ class TestTypeCheckerValid:
                 emit result;
             }
         """)
-        assert not result.has_errors
+        assert result.has_errors
+        errors = [d for d in result.diagnostics if d.code == "E280"]
+        assert len(errors) == 1
+        assert "not supported" in errors[0].message
+        assert "difference(a, ...)" in errors[0].message
 
     def test_emit_with_metadata(self):
         """Test emit with metadata dictionary."""
@@ -529,7 +535,7 @@ class TestComplexExamples:
                 let base: solid = box(width, height, thickness);
                 let hole: solid = cylinder(5.0, thickness * 2.0);
 
-                let result: solid = base.difference(hole);
+                let result: solid = difference(base, hole);
                 emit result;
             }
         """)
@@ -551,7 +557,7 @@ class TestComplexExamples:
             command COMBINED(size: float, radius: float) -> solid {
                 let b: solid = box(size, size, size);
                 let s: solid = sphere(radius);
-                emit b.union(s);
+                emit union(b, s);
             }
         """)
         assert not result.has_errors

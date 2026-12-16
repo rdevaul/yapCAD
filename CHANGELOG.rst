@@ -5,6 +5,30 @@ Changelog
 Unreleased
 ==========
 
+- The DSL type checker now agrees with the runtime about the built-ins.
+  The thirteen edge-selection functions (``select_vertical_edges`` through
+  ``fillet_edges`` and ``chamfer_edges``) existed at run time but were
+  rejected by ``check`` as unknown, so they could not be used; they now
+  check, return ``list<edge>``, and take their tolerances as optional
+  arguments as the runtime does.  ``empty_region``, ``join``, ``path``,
+  ``planar_surface``, ``cylindrical_surface``, ``loft_surface`` and
+  ``planet_gear_with_hub`` passed ``check`` but had no implementation, so a
+  program using them failed only when it ran; ``check`` now reports them as
+  unknown functions.  ``split_solid`` is typed ``list<solid>``, which is
+  what it returns, where it was typed as a single solid.  ``min`` and
+  ``max`` accept one or more arguments, as at run time, and give an ``int``
+  when every argument is one.  ``text_on_surface`` accepts its optional ``margin`` and ``font``.
+  ``@meta(magnet=...)`` no longer warns of an unknown root field.
+
+  Method-call syntax on a value, such as ``s.translate(...)`` or
+  ``a.union(b)``, is not supported: the checker accepted it but the runtime
+  has no methods, so every such call failed when the program ran.  The
+  checker now reports it as error E280 and names the function form, such
+  as ``translate(s, ...)``, and the introspection API no longer lists
+  methods.  A namespaced call to an imported command, ``lib.PART(...)``, is
+  unaffected.  A new test fails if a built-in is added to one of the
+  checker and the runtime but not the other.
+  
 - A validation plan no longer passes when an acceptance criterion names a
   metric the backend did not produce.  The criterion was skipped, so a
   plan checking ``bbox.x`` -- the native backend reports ``bbox.x_mm``

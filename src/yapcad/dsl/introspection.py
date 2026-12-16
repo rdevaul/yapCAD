@@ -34,10 +34,6 @@ import json
 from .symbols import (
     SymbolTable,
     FunctionSignature,
-    CURVE_METHODS,
-    SOLID_METHODS,
-    REGION2D_METHODS,
-    TRANSFORM_METHODS,
 )
 from .types import (
     Type, TypeTier,
@@ -85,19 +81,8 @@ FUNCTION_DESCRIPTIONS: Dict[str, str] = {
     "nurbs": "Create a NURBS curve from control points, weights, knots, and degree",
 
     # Path/Region Operations
-    "path": "Create a path from a list of curve segments",
-    "join": "Join two paths end-to-end",
-    "close": "Close a profile to create a region",
-    "closeC0": "Close a profile with C0 (position) continuity",
-    "closeC1": "Close a profile with C1 (tangent) continuity",
     "rectangle": "Create a rectangular region from width, height, and center",
     "regular_polygon": "Create a regular polygon region from n sides, radius, and center",
-
-    # Surface Operations
-    "planar_surface": "Create a planar surface from a boundary loop",
-    "cylindrical_surface": "Create a cylindrical surface from axis, radius, and height",
-    "loft_surface": "Create a lofted surface between profile curves",
-    "shell": "Create a shell from a list of surfaces",
 
     # Solid Constructors
     "extrude": "Extrude a 2D region along a direction to create a solid",
@@ -158,7 +143,6 @@ FUNCTION_DESCRIPTIONS: Dict[str, str] = {
     # Utility
     "is_empty": "Check if a solid is empty",
     "empty_solid": "Create an empty solid (useful for accumulating unions)",
-    "empty_region": "Create an empty 2D region",
 }
 
 FUNCTION_EXAMPLES: Dict[str, str] = {
@@ -212,15 +196,15 @@ TYPE_INFO: Dict[str, Dict[str, Any]] = {
     "nurbs": {"tier": 2, "description": "NURBS curve", "constructor": "nurbs(control_points, weights, knots, degree)"},
 
     # Compound Curves (Tier 3)
-    "path2d": {"tier": 3, "description": "2D path of connected curves", "constructor": "path(segments)"},
-    "path3d": {"tier": 3, "description": "3D path of connected curves", "constructor": "path(segments)"},
-    "profile2d": {"tier": 3, "description": "Open 2D profile (not closed)", "constructor": "path(segments)"},
-    "region2d": {"tier": 3, "description": "Closed 2D region", "constructor": "rectangle(), regular_polygon(), close()"},
-    "loop3d": {"tier": 3, "description": "Closed 3D loop", "constructor": "close(path3d)"},
+    "path2d": {"tier": 3, "description": "2D path of connected curves", "constructor": "make_path2d(curves)"},
+    "path3d": {"tier": 3, "description": "3D path of connected curves", "constructor": "make_path3d(segments), path3d_line(), path3d_arc()"},
+    "profile2d": {"tier": 3, "description": "Open 2D profile (not closed)", "constructor": "none (no DSL constructor)"},
+    "region2d": {"tier": 3, "description": "Closed 2D region", "constructor": "rectangle(), regular_polygon(), polygon(), disk(), close_path()"},
+    "loop3d": {"tier": 3, "description": "Closed 3D loop", "constructor": "none (no DSL constructor)"},
 
     # Surfaces (Tier 4)
-    "surface": {"tier": 4, "description": "3D surface", "constructor": "planar_surface(), cylindrical_surface(), loft_surface()"},
-    "shell": {"tier": 4, "description": "Collection of surfaces forming a boundary", "constructor": "shell(surfaces)"},
+    "surface": {"tier": 4, "description": "3D surface", "constructor": "none (no DSL constructor)"},
+    "shell": {"tier": 4, "description": "Collection of surfaces forming a boundary", "constructor": "none (no DSL constructor)"},
 
     # Solids (Tier 5)
     "solid": {"tier": 5, "description": "3D solid volume", "constructor": "box(), cylinder(), sphere(), extrude(), revolve()"},
@@ -274,7 +258,8 @@ def get_api_reference() -> Dict[str, Any]:
     Returns a dictionary with:
     - types: All available types with descriptions
     - functions: All built-in functions with signatures and descriptions
-    - methods: Type-specific methods organized by receiver type
+    - methods: Always empty: method-call syntax (``s.translate(...)``)
+      is not supported, so every operation is a function in ``functions``
 
     This is the primary entry point for agentic tools to understand
     the DSL's capabilities.
@@ -290,12 +275,9 @@ def get_api_reference() -> Dict[str, Any]:
             "example": FUNCTION_EXAMPLES.get(name, ""),
         }
 
-    methods = {
-        "curve": {name: _sig_to_dict(sig) for name, sig in CURVE_METHODS.items()},
-        "solid": {name: _sig_to_dict(sig) for name, sig in SOLID_METHODS.items()},
-        "region2d": {name: _sig_to_dict(sig) for name, sig in REGION2D_METHODS.items()},
-        "transform": {name: _sig_to_dict(sig) for name, sig in TRANSFORM_METHODS.items()},
-    }
+    # The checker rejects method calls and the runtime implements none, so
+    # none are advertised.
+    methods: Dict[str, Dict[str, Any]] = {}
 
     return {
         "version": "1.0.0",
@@ -401,23 +383,17 @@ def get_methods_for_type(type_name: str) -> Dict[str, Dict[str, Any]]:
     """
     Get all methods available on a given type.
 
+    Method-call syntax is not supported (the checker rejects it with E280
+    and the runtime implements no methods), so this is always empty; use
+    the function form, e.g. ``translate(s, ...)``.  It is kept so callers
+    of the introspection API keep working.
+
     Args:
         type_name: The type name (e.g., "solid", "curve", "region2d")
 
     Returns:
-        Dictionary mapping method names to their signatures
+        An empty dictionary
     """
-    type_name = type_name.lower()
-
-    if type_name in ["solid"]:
-        return {name: _sig_to_dict(sig) for name, sig in SOLID_METHODS.items()}
-    elif type_name in ["curve", "line_segment", "arc", "circle", "ellipse", "bezier", "catmullrom", "nurbs"]:
-        return {name: _sig_to_dict(sig) for name, sig in CURVE_METHODS.items()}
-    elif type_name in ["region2d"]:
-        return {name: _sig_to_dict(sig) for name, sig in REGION2D_METHODS.items()}
-    elif type_name in ["transform"]:
-        return {name: _sig_to_dict(sig) for name, sig in TRANSFORM_METHODS.items()}
-
     return {}
 
 
