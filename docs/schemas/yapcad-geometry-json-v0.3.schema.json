@@ -231,6 +231,30 @@
                 "refine"
               ],
               "description": "Deferred plans only: what to do about walls and gaps thinner than a cell when the solid is meshed (to_solid's thin). A finished mesh records the resolution it was made at instead."
+            },
+            "simplify": {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "const": "field-qem"
+                },
+                "tolerance": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "backend": {
+                  "enum": [
+                    "numpy",
+                    "numba"
+                  ]
+                }
+              },
+              "required": [
+                "method",
+                "tolerance"
+              ],
+              "additionalProperties": false,
+              "description": "Present when simplify_solid reduced the mesh: the tolerance (model units) every vertex was held to, and the backend if not numpy. simplify_solid leaves a solid that has it unchanged."
             }
           },
           "description": "Meshing parameters are recorded so the preview is reproducible, which matters because yapCAD signs packages."

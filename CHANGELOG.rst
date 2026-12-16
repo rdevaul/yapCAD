@@ -5,6 +5,13 @@ Changelog
 Unreleased
 ==========
 
+- A simplified field solid stays simplified through geometry JSON.  The
+  ``simplify`` record ``simplify_solid`` writes -- its method, tolerance
+  and backend -- was dropped on the way out, so a part reloaded from a
+  geometry document or package was simplified again, and its meshing
+  record did not say how the preview was made.  The schema (v0.3) gains
+  the ``simplify`` key.
+  
 - **Security: a signed package changed after signing no longer verifies.**
   SSH verification returned ``VALID_UNTRUSTED`` without checking the
   signature when no ``allowed_signers`` file was given, and turned most
