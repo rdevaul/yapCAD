@@ -240,43 +240,64 @@ def _sign_with_ssh(content: bytes, key_path: Path, namespace: str = "ycpkg") -> 
     return signature, signer_id, fingerprint
 
 
+#: gpg status keywords (``--status-fd``) for the trust it places in a key.
+#: The spec (signing_spec.rst, 7.2) counts marginal trust or better.
+_GPG_TRUSTED = ("TRUST_MARGINAL", "TRUST_FULLY", "TRUST_ULTIMATE")
+
+
 def _verify_gpg_signature(content: bytes, signature: str, keyring: Optional[Path] = None) -> tuple[VerificationStatus, str, Optional[str]]:
     """Verify GPG signature.
-    
+
+    gpg's machine-readable status lines (``--status-fd``) decide the result,
+    not its human-readable messages, which change between versions and
+    locales.  A signature gpg cannot check -- its key is not in the keyring
+    -- is an ``ERROR``, not ``VALID_UNTRUSTED``: nothing about it has been
+    shown to be valid.
+
     Returns: (status, signer_id, error_message)
     """
     with tempfile.NamedTemporaryFile(mode='wb', delete=False, suffix='.content') as f:
         f.write(content)
         content_file = f.name
-    
+
     with tempfile.NamedTemporaryFile(mode='w', delete=False, suffix='.sig') as f:
         f.write(signature)
         sig_file = f.name
-    
+
     try:
-        cmd = ["gpg", "--verify", sig_file, content_file]
+        # Options must come before --verify, or gpg reads them as files.
+        cmd = ["gpg", "--batch", "--status-fd", "1"]
         if keyring:
             cmd.extend(["--keyring", str(keyring)])
-        
+        cmd.extend(["--verify", sig_file, content_file])
+
         result = subprocess.run(cmd, capture_output=True)
-        stderr = result.stderr.decode('utf-8')
-        
-        if result.returncode == 0:
-            # Extract signer from output
-            signer = "unknown"
-            for line in stderr.split('\n'):
-                if 'Good signature from' in line:
-                    # Extract quoted name
-                    start = line.find('"') + 1
-                    end = line.rfind('"')
-                    if start > 0 and end > start:
-                        signer = line[start:end]
-            return VerificationStatus.VALID, signer, None
-        elif "Can't check signature: No public key" in stderr:
-            return VerificationStatus.VALID_UNTRUSTED, "unknown", "Public key not found"
-        else:
-            return VerificationStatus.INVALID, "unknown", stderr
-            
+        stderr = result.stderr.decode('utf-8', errors='replace')
+        status = {}
+        for line in result.stdout.decode('utf-8', errors='replace').splitlines():
+            if line.startswith("[GNUPG:] "):
+                keyword, _, rest = line[len("[GNUPG:] "):].partition(" ")
+                status[keyword] = rest
+
+        def uid(keyword):
+            # "<long key id> <user id>"
+            return status[keyword].partition(" ")[2] or "unknown"
+
+        if "BADSIG" in status:
+            return VerificationStatus.INVALID, uid("BADSIG"), "Signature does not match the manifest"
+        if "REVKEYSIG" in status:
+            return VerificationStatus.INVALID, uid("REVKEYSIG"), "Signed with a revoked key"
+        if "NO_PUBKEY" in status or "ERRSIG" in status:
+            return VerificationStatus.ERROR, "unknown", "Public key not found; the signature could not be checked"
+        if "EXPKEYSIG" in status:
+            return VerificationStatus.VALID_UNTRUSTED, uid("EXPKEYSIG"), "Signed with an expired key"
+        if "GOODSIG" in status and "VALIDSIG" in status and result.returncode == 0:
+            signer = uid("GOODSIG")
+            if any(t in status for t in _GPG_TRUSTED):
+                return VerificationStatus.VALID, signer, None
+            return VerificationStatus.VALID_UNTRUSTED, signer, "Signer's key is not trusted"
+        return VerificationStatus.ERROR, "unknown", stderr.strip() or "gpg could not verify the signature"
+
     except FileNotFoundError:
         return VerificationStatus.ERROR, "unknown", "GPG not found"
     finally:
@@ -284,54 +305,74 @@ def _verify_gpg_signature(content: bytes, signature: str, keyring: Optional[Path
         Path(sig_file).unlink(missing_ok=True)
 
 
+def _ssh_keygen(args: List[str], content: Optional[bytes] = None) -> subprocess.CompletedProcess:
+    return subprocess.run(["ssh-keygen", "-Y", *args], input=content or b"",
+                          capture_output=True)
+
+
 def _verify_ssh_signature(
-    content: bytes, 
-    signature: str, 
+    content: bytes,
+    signature: str,
     allowed_signers: Optional[Path] = None,
     namespace: str = "ycpkg"
 ) -> tuple[VerificationStatus, str, Optional[str]]:
     """Verify SSH signature.
-    
+
+    The signature is always checked against ``content`` first, with the
+    public key it carries (``ssh-keygen -Y check-novalidate``).  One that
+    does not match is ``INVALID``, whether or not anyone is trusted: a
+    package changed after signing must never pass as merely untrusted.
+
+    Trust is then a question of whose key it is.  ``find-principals`` looks
+    the key up in ``allowed_signers``, and ``verify`` checks the signature
+    as that principal, which also applies the file's restrictions -- an
+    entry limited to ``namespaces="git"`` does not vouch for packages, which
+    are signed in the ``ycpkg`` namespace.
+
     Returns: (status, signer_id, error_message)
     """
-    with tempfile.NamedTemporaryFile(mode='wb', delete=False, suffix='.content') as f:
-        f.write(content)
-        content_file = f.name
-    
     with tempfile.NamedTemporaryFile(mode='w', delete=False, suffix='.sig') as f:
         f.write(signature)
         sig_file = f.name
-    
+
     try:
-        if allowed_signers and allowed_signers.exists():
-            # Verify with allowed signers (trusted verification)
-            # Need to figure out principal - for now use wildcard
-            cmd = [
-                "ssh-keygen", "-Y", "verify",
-                "-f", str(allowed_signers),
-                "-I", "*",  # Match any principal
-                "-n", namespace,
-                "-s", sig_file
-            ]
-            result = subprocess.run(cmd, input=content, capture_output=True)
-            
-            if result.returncode == 0:
-                return VerificationStatus.VALID, "verified", None
-            else:
-                stderr = result.stderr.decode('utf-8')
-                if "Could not verify" in stderr:
-                    return VerificationStatus.INVALID, "unknown", stderr
-                else:
-                    return VerificationStatus.VALID_UNTRUSTED, "unknown", "Signer not in allowed_signers"
-        else:
-            # Without allowed_signers, we can only check signature format validity
-            # This is a limitation - can't verify without knowing the public key
-            return VerificationStatus.VALID_UNTRUSTED, "unknown", "No allowed_signers file provided"
-            
+        check = _ssh_keygen(["check-novalidate", "-n", namespace, "-s", sig_file],
+                            content)
+        if check.returncode != 0:
+            return (VerificationStatus.INVALID, "unknown",
+                    check.stderr.decode('utf-8', errors='replace').strip()
+                    or "Signature does not match the manifest")
+        if not allowed_signers:
+            return (VerificationStatus.VALID_UNTRUSTED, "unknown",
+                    "Signature matches, but no allowed_signers file was given "
+                    "to say who may sign")
+        if not allowed_signers.exists():
+            return (VerificationStatus.VALID_UNTRUSTED, "unknown",
+                    f"Signature matches, but allowed_signers file not found: "
+                    f"{allowed_signers}")
+
+        found = _ssh_keygen(["find-principals", "-f", str(allowed_signers),
+                             "-s", sig_file])
+        principals = [p for p in found.stdout.decode('utf-8').split()
+                      if p] if found.returncode == 0 else []
+        if not principals:
+            return (VerificationStatus.VALID_UNTRUSTED, "unknown",
+                    "Signer's key is not in allowed_signers")
+        refused = ""
+        for principal in principals:
+            verified = _ssh_keygen(["verify", "-f", str(allowed_signers),
+                                    "-I", principal, "-n", namespace,
+                                    "-s", sig_file], content)
+            if verified.returncode == 0:
+                return VerificationStatus.VALID, principal, None
+            refused = verified.stderr.decode('utf-8', errors='replace').strip()
+        return (VerificationStatus.VALID_UNTRUSTED, principals[0],
+                f"Signer is in allowed_signers but not allowed to sign "
+                f"'{namespace}' packages ({refused})")
+
     except FileNotFoundError:
         return VerificationStatus.ERROR, "unknown", "ssh-keygen not found"
     finally:
-        Path(content_file).unlink(missing_ok=True)
         Path(sig_file).unlink(missing_ok=True)
 
 
@@ -509,8 +550,12 @@ def verify_package(
                 allowed_signers=Path(allowed_signers) if allowed_signers else None
             )
         
+        # The manifest's signer field is the signer's own claim; a trusted
+        # verification names who actually holds the key.
+        claimed = sig_entry.get("signer", signer)
         sig_info = SignatureInfo(
-            signer=sig_entry.get("signer", signer),
+            signer=(signer if status == VerificationStatus.VALID
+                    and not any(c in signer for c in "*?") else claimed),
             method=method,
             key_id=sig_entry.get("key_id", "unknown"),
             timestamp=sig_entry.get("timestamp", ""),
