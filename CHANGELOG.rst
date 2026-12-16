@@ -5,6 +5,20 @@ Changelog
 Unreleased
 ==========
 
+- A validation plan no longer passes when an acceptance criterion names a
+  metric the backend did not produce.  The criterion was skipped, so a
+  plan checking ``bbox.x`` -- the native backend reports ``bbox.x_mm``
+  and ``bbox.width`` -- passed for any part.  Such a plan's status is now
+  ``error``, and its ``statusDetail`` names the criterion and lists the
+  metrics that were produced; a criterion with no ``limit`` or an unknown
+  ``comparison`` is treated the same way.  The yapCAD, CalculiX and
+  FEniCSx backends share one evaluation, so ``==`` and ``~=`` now work
+  with all three.  ``ycpkg_analyze`` also writes ``summary.json`` in the
+  documented result format, with ``plan_id`` and ``acceptance_results``,
+  so ``validate_result_file`` accepts it; the backend's full summary,
+  including execution and solver details, stays in the manifest's
+  ``validation.results`` entry.
+
 - Dual contouring collapses edges shorter than a thousandth of a cell
   (#143).  Two cells either side of a lattice plane could both clamp
   their vertices onto it a few micrometres apart, next to a crease just

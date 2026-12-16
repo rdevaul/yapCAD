@@ -9,7 +9,7 @@ from yapcad.geom3d import poly2surfaceXY, solid
 from yapcad.geom3d_util import extrude
 from yapcad.metadata import get_solid_metadata, set_layer
 from yapcad.package import PackageManifest, create_package_from_entities, load_analysis_plan
-from yapcad.package.analysis import available_backends
+from yapcad.package.analysis import available_backends, validate_result_file
 from yapcad.package.analysis.base import AnalysisAdapter, register_backend
 from yapcad.package.analysis.cli import analyze_package
 
@@ -106,9 +106,9 @@ acceptance:
     assert summary_path.exists()
 
     summary = json.loads(summary_path.read_text())
-    assert summary["plan"] == "bulkhead-fea"
+    assert summary["plan_id"] == "bulkhead-fea"
     assert summary["backend"] == "calculix"
-    assert "command" in summary.get("execution", {})
+    assert validate_result_file(summary_path).valid
 
     reloaded = load_analysis_plan(plan_path)
     assert reloaded.plan_id == "bulkhead-fea"
@@ -119,6 +119,7 @@ acceptance:
     assert result_entry.get("backend") == "calculix"
     assert "summary" in result_entry
     assert "statusDetail" in result_entry["summary"]
+    assert "command" in result_entry["summary"].get("execution", {})
     assert any(item.get("id") == "bulkhead-fea" for item in validation.get("plans", []))
 
 
