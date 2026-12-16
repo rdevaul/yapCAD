@@ -111,6 +111,12 @@ class TestSSH:
         assert result.overall_status is Status.INVALID
         assert not result.is_valid
 
+    def test_a_home_relative_allowed_signers_path_is_expanded(
+            self, signed, monkeypatch):
+        pkg, files = signed
+        monkeypatch.setenv("HOME", str(files["signer"].parent))
+        assert _status(pkg, allowed_signers="~/signer").status is Status.VALID
+
     def test_the_claimed_signer_is_not_taken_on_trust(self, signed):
         # The signatures section is outside what is signed, so anyone can
         # rewrite the signer it names; a trusted result names the principal

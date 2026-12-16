@@ -542,12 +542,13 @@ def verify_package(
         if method == SignatureMethod.GPG:
             status, signer, error = _verify_gpg_signature(
                 content, signature, 
-                keyring=Path(gpg_keyring) if gpg_keyring else None
+                keyring=Path(gpg_keyring).expanduser() if gpg_keyring else None
             )
         else:
             status, signer, error = _verify_ssh_signature(
                 content, signature,
-                allowed_signers=Path(allowed_signers) if allowed_signers else None
+                allowed_signers=(Path(allowed_signers).expanduser()
+                                 if allowed_signers else None)
             )
         
         # The manifest's signer field is the signer's own claim; a trusted
