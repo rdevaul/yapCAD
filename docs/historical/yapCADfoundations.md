@@ -1,3 +1,13 @@
+# Historical Document
+
+> **Note**: This is a historical planning document from September 2025, written
+> for the 0.x "Phase 1 - Shared Foundations" work on the `docs/yapCADone.rst` roadmap. The
+> helpers it proposes landed: `mesh_view` in `yapcad.mesh`, and
+> `is_closed_polygon`, `faces_oriented` and `surface_watertight` in
+> `yapcad.geometry_checks`. It is preserved for historical reference.
+
+---
+
 # yapCAD Shared Foundations
 
 ## Purpose

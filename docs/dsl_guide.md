@@ -84,25 +84,26 @@ Key points about the model:
 
 ## 3. Modules, commands, and the UPPERCASE/lowercase rule
 
-Every file begins with `module <name>`. Inside it you define `command`s. The
-**capitalization of a command name is semantically meaningful**:
+Every file begins with `module <name>`. Inside it you define `command`s. By
+**convention**, the capitalization of a command name says what it is for:
 
-| Name style | Role | Visible to `dsl list` / CLI? |
-|---|---|---|
-| `UPPERCASE_NAME` | **Exported** — a public entry point | ✅ Yes |
-| `lowercase_name` | **Helper** — internal, composed by other commands | ❌ No |
+| Name style | Role |
+|---|---|
+| `UPPERCASE_NAME` | **Entry point** — a command a user is meant to run |
+| `lowercase_name` | **Helper** — a building block composed by other commands |
 
-This is the DSL's module-boundary mechanism: export the few commands a user
-should call; keep the building-block helpers lowercase and private.
+The convention is not enforced: `dsl list` shows every command and `dsl run`
+will run any of them, helpers included. It tells a reader which commands are
+the module's public surface.
 
 ```python
 module gearbox
 
-# Helper — internal, not callable from the CLI
+# Helper — a building block for other commands
 command make_tooth(module_mm: float) -> solid:
     emit box(module_mm, module_mm * 2.0, 5.0)
 
-# Exported — appears in `dsl list`, callable from CLI
+# Entry point — what a user runs from the CLI
 command MAKE_GEAR(teeth: int = 24, module_mm: float = 2.0) -> solid:
     body: solid = cylinder(teeth * module_mm / 2.0, 10.0)
     emit body
@@ -116,9 +117,10 @@ command MAKE_GEAR(teeth: int = 24, module_mm: float = 2.0) -> solid:
 
 ## 4. Thinking in types
 
-The DSL is statically typed and every variable declares its type. This is the
+The DSL is statically typed, and variables normally declare their type. This is the
 single biggest adjustment for users coming from Python or OpenSCAD, and it is
-the source of most of the DSL's safety.
+the source of most of the DSL's safety. (An unannotated `x = 3.0` also works:
+it takes the type of its value. Annotating is clearer.)
 
 ```python
 radius: float = 12.5                 # explicit annotation (preferred)
@@ -129,14 +131,14 @@ holes: list<solid> = []
 
 A few rules that trip up newcomers:
 
-- **Numbers are not interchangeable with their literal form.** Write `5.0`, not
-  `5`, where a `float` is expected. Integer literals are `int`; the checker will
-  tell you when a conversion is needed.
+- **`int` and `float` are distinct types.** Integer literals are `int`. An
+  `int` is accepted wherever a `float` is expected, so `z: float = 5` is
+  fine, but not the other way round: a `float` cannot go where an `int` is
+  required (a count, a `range` bound). Writing `5.0` for floats keeps the
+  intent obvious.
 - **Both branches of a conditional expression must share a type.**
   `box(...) if flag else cylinder(...)` is fine (both `solid`); mixing a
   `solid` and a `float` is a type error.
-- **There is no implicit negation operator surprise** — but see the gotcha in
-  §7 about `0.0 - x`.
 
 The type vocabulary (primitives, geometric types like `point3d`/`region2d`,
 curve types, compound and generic types like `list<T>`) is cataloged in the
@@ -152,7 +154,7 @@ This is the single most common unit mistake, so internalize it early:
 
 | Function | Angle unit |
 |---|---|
-| `rotate(solid, x, y, z)`, `rotate_2d(angle)`, `rotate_xform(...)`, `.rotate(...)` | **degrees** |
+| `rotate(solid, x, y, z)`, `rotate_2d(angle)`, `rotate_xform(...)` | **degrees** |
 | `arc(...)` start/end angles, `ellipse(...)` start/end/rotation | **degrees** |
 | `sin(x)`, `cos(x)`, `tan(x)` | **radians** |
 | `asin`, `acos`, `atan`, `atan2` | **return radians** |
@@ -185,7 +187,8 @@ at the moment you call a trig function.
 
 ## 5. Control flow — and the deliberate omissions
 
-The DSL has the control flow you expect, **minus `while`**:
+The DSL has the control flow you expect, **minus `while`** (fragments from
+command bodies):
 
 ```python
 # for over a range
@@ -214,12 +217,14 @@ DSL trades them away so that *every* program is guaranteed to halt. When you
 need "loop until converged," use a bounded `for` with an early `emit`:
 
 ```python
-command SOLVE(start: float) -> float:
-    x: float = start
+# Newton's method for the square root of `target`
+command SOLVE(target: float = 2.0) -> float:
+    require target > 0.0
+    x: float = target
     for i in range(100):             # hard upper bound
-        if abs(error(x)) < 0.001:
+        if abs(x * x - target) < 0.000001:
             emit x                    # early return on convergence
-        x = improve(x)
+        x = x - (x * x - target) / (2.0 * x)
     emit x                            # best effort after max iterations
 ```
 
@@ -254,10 +259,11 @@ idiom above is the standard fix.
 
 **(b) Aggregate instead of chaining.** Combining many solids by nesting
 `union(union(union(a, b), c), d)` is hard to read and easy to get wrong. Prefer
-the aggregation helpers (see Reference → Aggregation) or a `for` loop:
+`union_all(parts)` (see Reference → Boolean Operations) or a `for` loop over
+the list (a fragment, with `parts` a `list<solid>`):
 
 ```python
-result: solid = parts[0]
+result: solid = empty_solid()
 for p in parts:
     result = union(result, p)
 emit result
@@ -274,14 +280,11 @@ These are the DSL-specific habits that separate "fighting the language" from
   exported command to validate parameters. They produce clear errors and double
   as executable documentation of the valid parameter envelope.
 
-- **`emit` exactly once on every path.** Every code path through a command must
-  emit a value of the declared return type — including each branch of an
-  `if/elif/else` and the fall-through after a loop.
-
-- **Negation: write `0.0 - x`, not `-x` for computed floats.** Where you need
-  the negative of a variable (e.g. mirroring a bolt position), the safe,
-  type-clean form is `neg: float = 0.0 - x`. This shows up constantly in
-  symmetric placement.
+- **`emit` on every path.** `emit` ends the command at once, so emit a value
+  of the declared return type on every code path — each branch of an
+  `if/elif/else` and the fall-through after a loop. The checker does not
+  enforce this; a run that reaches the end without emitting fails with
+  "Command did not emit any geometry".
 
 - **Degrees for geometry, radians for trig — don't cross the streams.**
   `rotate`, `rotate_2d`, and `arc`/`ellipse` angles are in **degrees**;
@@ -293,7 +296,7 @@ These are the DSL-specific habits that separate "fighting the language" from
   loop over `range(count)` computing an angle (in degrees), then
   `translate`/`rotate`. Remember to `radians(...)` the angle before any
   `sin`/`cos`. For common cases, prefer the built-in `radial_pattern` /
-  `linear_pattern` helpers (Reference → Pattern helpers) over hand-rolled loops.
+  `linear_pattern` helpers (Reference → Pattern Functions) over hand-rolled loops.
 
 - **`print()` is for debugging only.** It writes to the console during `run`;
   it does not affect geometry. Use it to inspect intermediate values, then
@@ -309,29 +312,35 @@ These are the DSL-specific habits that separate "fighting the language" from
   alternatives — their other commands are unaffected. See Reference →
   Cross-module imports.
 
-- **Method vs. function form.** Many operations are available both as functions
-  and as methods (`translate(s, ...)` ≡ `s.translate(...)`). Pick one style per
-  file for readability; the Reference → Method Syntax section lists what's
-  available.
+- **Function form only.** There are no method calls on values:
+  `s.translate(...)` is rejected by `dsl check`; write `translate(s, ...)`.
+  A dotted call such as `shapes.CUBE(...)` is a command reached through an
+  import namespace, not a method.
+
+- **Arguments by name.** Builtins and commands accept named arguments after
+  any positional ones — `box(width=10.0, depth=20.0, height=5.0)` — using the
+  parameter names in the Reference.
 
 ---
 
 ## 8. Annotating for tooling: `@meta` and `@ui`
 
-Commands and parameters can carry **decorators** that are *informational only* —
-the evaluator ignores them, so they never change geometry or type-checking:
+Commands and parameters can carry **decorators**. Neither kind changes
+geometry:
 
 - **`@ui(...)`** on a parameter gives the yapCAD Workbench widget hints
-  (`widget="slider", min=..., max=...`).
-- **`@meta(...)`** on a command attaches output metadata, optionally namespaced
-  (`assembly.*`, `operation.*`) for assembly and machining workflows.
+  (`widget="slider", min=..., max=...`). The evaluator ignores it.
+- **`@meta(...)`** on a command attaches metadata to the solid it emits,
+  optionally namespaced (`assembly.*`, `operation.*`) for assembly and
+  machining workflows. `dsl check` warns about unknown keys, and a value
+  outside a namespace's vocabulary fails the run.
 
 ```python
 @meta(operation.kind="subtract", operation.feature_kind="pocket")
 command MAKE_POCKET(
     depth: float @ui(widget="slider", min=1.0, max=50.0) = 10.0
 ) -> solid:
-    ...
+    emit box(20.0, 20.0, depth)
 ```
 
 You can write fully functional designs without ever using these; reach for them

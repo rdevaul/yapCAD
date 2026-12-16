@@ -57,6 +57,9 @@ Contents
    Rendering fields <render_guide>
    Examples <examples>
    SDF design notes <SDF-DESIGN>
+   Adaptive contouring design <sdf-adaptive-contouring>
+   Meshing and simplifier performance <sdf-meshing-and-simplifier-performance>
+   DSL mesh performance <dsl-mesh-performance>
 
 .. toctree::
    :maxdepth: 2
@@ -72,6 +75,8 @@ Contents
    :caption: Solids, assemblies and manufacturing
 
    BREP and OpenCASCADE <yapBREP>
+   Threaded fasteners <fasteners_guide>
+   3D text <text_guide>
    Assemblies <assembly_system>
    Mesh validation <mesh_validation>
    Manufacturing post-processing <manufacturing_postprocessing>
@@ -174,7 +179,7 @@ this can be an impressive force multiplier on productivity.
 Generative fasteners
 --------------------
 
-The ``yapcad.fasteners`` helpers provide canonically parameterized screws, nuts, and washers for both metric and unified standards.  They build on the thread sampler developed for the involute gear work and support external/internal threads, handedness, multi-start configurations, and catalog-backed defaults.  See ``examples/threaded_fastener_package.py`` for a CLI that emits ``.ycpkg`` packages for common fasteners, or consume the helpers directly from Python/DSL to populate assemblies.
+The ``yapcad.fasteners`` helpers provide canonically parameterized hex bolts and nuts for both metric and unified standards, with external/internal threads, handedness, multi-start configurations, and catalog-backed defaults.  Threads have the ISO 68-1 basic profile at diameters from the ISO 965 (metric) or ASME B1.1 (unified) tolerance class, and every builder also takes ``representation="sdf"`` to build the part as a field.  Bolts and nuts carry a radial ``clearance`` for the process that makes them, **0.1 mm by default** (a tenth of the pitch on threads finer than 1 mm), which suits printed parts; pass ``clearance=0`` for machined parts.  See :doc:`fasteners_guide`, ``examples/threaded_fastener_package.py`` for a CLI that emits ``.ycpkg`` packages for common screws, nuts and washers, or consume the helpers directly from Python/DSL to populate assemblies.
 
 
 .. _AutoCad DXF: https://en.wikipedia.org/wiki/AutoCAD_DXF

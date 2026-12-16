@@ -1,7 +1,7 @@
 # Material Schema Specification
 
 **Version**: 1.0
-**Status**: Implemented – yapCAD 1.0
+**Status**: Partially implemented — the inline `materials` table, its `source`/`visual` validation (`tools/ycpkg_validate.py`) and viewer colours are implemented; sections marked *Planned (not implemented)* are not
 **Date**: December 2025
 
 ## Overview
@@ -46,7 +46,8 @@ geometry:
     path: "geometry/assembly.json"
 ```
 
-Alternatively, materials may be defined in a separate file:
+*Planned (not implemented):* materials defined in a separate file.  Today the
+validator rejects this form (`material 'path' definition must be a dictionary`):
 
 ```yaml
 # manifest.yaml
@@ -219,7 +220,12 @@ materials:
 
 ## Geometry Association
 
-Materials are associated with solids via metadata:
+Materials are associated with solids via metadata.  A solid's `material` is
+either a string id into the `materials` table, as below, or an object
+(`name`, `grade`, …; see the metadata namespace).  When a package is built,
+an object-valued material is registered in the table under a deterministic
+id and the solid references that id.  A string id with no table entry gets a
+placeholder entry (`source.type: custom`, default visual).
 
 ```json
 {
@@ -241,13 +247,14 @@ Materials are associated with solids via metadata:
 ### Association Rules
 
 1. **Solid-level**: Each solid may have one material assignment
-2. **Inheritance**: If no material specified, inherit from parent assembly
-3. **Override**: Child components can override parent material
+2. **Inheritance** *(Planned, not implemented)*: If no material specified, inherit from parent assembly
+3. **Override** *(Planned, not implemented)*: Child components can override parent material
 4. **Null material**: Explicit `"material": null` means unspecified (rendered with default)
 
 ## Built-in Material Library
 
-yapCAD ships with a standard material library for common engineering materials:
+*Planned (not implemented).* yapCAD does not yet ship a material library, and
+`extends` is not resolved.  The intended library:
 
 ### Metals
 | ID | Standard | Description |
@@ -291,9 +298,9 @@ materials:
 The viewer resolves materials in this order:
 
 1. Check solid's `metadata.material` reference
-2. Look up in package `materials` dictionary
-3. If `extends` present, merge with built-in library
-4. Fall back to `default` material if not found
+2. Look up in package `materials` dictionary and use its `visual.color`
+3. *(Planned)* If `extends` present, merge with built-in library
+4. Otherwise use the default colour below (solids are grouped by layer)
 
 ### Visual Property Mapping
 
@@ -318,10 +325,12 @@ _default:
 ## Validation Rules
 
 1. **Required fields**: `source.type` must be present
-2. **Standard references**: If `source.type: "standard"`, must have `source.standard.body` and `source.standard.designation`
-3. **Property units**: All physical properties should include units
-4. **Color range**: RGB values must be in [0, 1]
-5. **PBR range**: `metallic` and `roughness` must be in [0, 1]
+2. **Source type**: `source.type` must be `standard`, `vendor`, `custom` or `tested` (error otherwise)
+3. **Standard references**: If `source.type: "standard"`, should have `source.standard.body` and `source.standard.designation` (warning)
+4. **Property units**: All physical properties should include units (not checked)
+5. **Color**: `visual.color` must be an `[R, G, B]` list (error); values outside [0, 1] draw a warning
+6. **PBR range**: `metallic` and `roughness` outside [0, 1] draw a warning
+7. **Strict mode** (`--strict`): a material without `properties` draws a warning
 
 ## Future Extensions
 
@@ -442,3 +451,4 @@ materials:
 ## Changelog
 
 - **0.1** (2025-11): Initial draft
+- **1.0** (2025-12): Manifest `materials` table and validation implemented

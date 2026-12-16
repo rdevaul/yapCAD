@@ -1,6 +1,6 @@
 # Skill Repository Protocol — Draft v0.2
 
-**Status:** Draft
+**Status:** Draft proposal — not implemented in yapCAD
 **Authors:** Rich DeVaul, Jarvis, Garrett
 **Date:** 2026-02-19
 **Updated:** 2026-02-19 (v0.2 — resolved open questions, added two-tier PKI, dependency resolution, ClawHub integration)

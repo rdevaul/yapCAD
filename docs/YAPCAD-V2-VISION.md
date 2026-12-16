@@ -1,6 +1,6 @@
 # yapCAD 2.0 — Vision Document
 
-**Status:** Draft v0.2
+**Status:** Draft v0.2 — proposal; describes plans, not shipped behaviour except where marked
 **Authors:** Rich DeVaul, Jarvis
 **Date:** 2026-02-19
 
@@ -198,10 +198,11 @@ The yapCAD package (`.ycpkg`) is the fundamental unit of shareable design. It al
 - DSL source with parametric commands
 - FEA specifications (boundary conditions, loads, materials)
 - Validation tests (requirements as executable checks)
-- Package signing (existing `yapcad.package.signing` module)
+- Package signing (existing `yapcad.package.signing` module; manifest signatures with GPG or SSH keys, Python API only)
+- Assembly-aware product packages (`ycpkg-spec-v0.2`): components, instances, a native assembly graph and a derived BOM
 
 ### 2.0 Extensions
-- **Mechatronics metadata:** Kinematic chain definitions, joint limits, actuator specs
+- **Mechatronics metadata:** Kinematic chain definitions, joint limits, actuator specs (mates, joint limits, joint values and joint couplings are already recorded in a v0.2 package's `metadata/assembly.json`; actuator specs remain future)
 - **Manufacturing hints:** Preferred orientation, support strategy, material constraints, fit tolerances
 - **Mini-skills:** Embedded agent instructions (natural language + structured prompts) that guide domain-specific design processes
 - **Design lineage:** Links to parent designs, variant relationships, exploration history

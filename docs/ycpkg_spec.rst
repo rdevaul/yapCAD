@@ -13,11 +13,15 @@ yapCAD Package (`.ycpkg`) Specification
 
 The ``.ycpkg`` package provides a portable container for yapCAD projects, bundling geometry, metadata, validation artefacts, and exports. It is designed to:
 
-- Preserve provenance and traceability (aligns with ``metadata-namespace-v0.1``).
+- Preserve provenance and traceability (aligns with ``metadata-namespace-v1.1``).
 - Enable reproducible automation (LLM agents, CI pipelines).
 - Support incremental evolution (versioned manifests, optional extensions).
 
-Distribution format is a directory tree or zipped archive. Commands must work on either form.
+A package is a directory tree.  Zipped packages are planned (see section 7).
+
+Packages built from a DSL assembly use ``ycpkg-spec-v0.2``, which adds
+components, instances, an assembly graph and a BOM; see
+:doc:`ycpkg_product_definition`.
 
 
 
@@ -30,28 +34,33 @@ Distribution format is a directory tree or zipped archive. Commands must work on
     my_design.ycpkg/
     ├── manifest.yaml
     ├── geometry/
-    │   ├── primary.json          # native yapCAD geometry (schema v0.1)
-    │   ├── entities/             # canonical solids/sketches produced by DSL commands
-    │   └── derived/…             # optional derived geometry files
-    ├── instances/                # placements/replications referencing canonical entities
-    │   └── *.json
+    │   ├── primary.json          # native yapCAD geometry (yapcad-geometry-json-v0.3)
+    │   ├── entities/             # v0.2: one canonical geometry file per component
+    │   └── derived/…             # optional imported/derived files (add_geometry_file)
+    ├── instances/                # created empty; reserved
     ├── metadata/
-    │   ├── requirements.yaml     # requirement statements + trace links
-    │   └── history.log           # change log (optional)
-    ├── src/                      # packaged DSL modules
-    │   └── *.dsl
-    ├── scripts/                  # optional Python helpers invoked by DSL fallback blocks
-    │   └── *.py
+    │   ├── assembly.json         # v0.2: native assembly graph
+    │   ├── bom.json              # v0.2: derived engineering BOM
+    │   ├── requirements.yaml     # reserved: not yet emitted
+    │   └── history.log           # reserved: not yet emitted
+    ├── src/                      # reserved: not yet emitted
+    ├── scripts/                  # reserved: not yet emitted
     ├── validation/
-    │   ├── plans/…               # definitions per test/tool
-    │   └── results/…             # captured outputs (JSON/CSV/etc.)
+    │   ├── plans/…               # analysis/validation plans (YAML)
+    │   └── results/<plan_id>/    # summary.json plus solver artefacts
     ├── exports/
-    │   ├── model.step
-    │   └── model.stl
+    │   ├── components/<id>/…     # v0.2 component-local STL/STEP (see :doc:`ycpkg_manufacturing`)
+    │   └── …                     # files written by tools/ycpkg_export.py
     ├── attachments/
+    │   ├── source.dsl            # DSL source, when built with ``python -m yapcad.dsl run --package``
     │   └── …                     # arbitrary supporting files
+    ├── signatures/               # present once signed (see :doc:`signing_spec`)
     └── README.md                 # human guidance (optional)
 
+Package creation makes ``geometry/``, ``geometry/entities/``, ``instances/``,
+``metadata/``, ``validation/plans/``, ``validation/results/``, ``exports/`` and
+``attachments/``.  Entries marked *reserved* are part of the format but no
+yapCAD tool writes them yet.
 
 All file references recorded in the manifest must use relative paths within the package.
 
@@ -75,9 +84,10 @@ High-level structure:
       timestamp: 2024-10-12T18:04:00Z
       author: rdevaul
     generator:
-      tool: yapCAD
-      version: 0.6.1
-      build: sha256:…
+      tool: yapCAD            # "yapCAD-DSL" when built by ``python -m yapcad.dsl run --package``
+      version: 1.2.0
+      # DSL-built packages also record a ``dsl`` block: module, command,
+      # parameters and ``source_signature`` (sha256 of the source).
     units: mm
     tags: [prototype, waterjet]
 
@@ -103,6 +113,9 @@ High-level structure:
             original: /workspace/library/gear.step
           hash: sha256:…
 
+    # Reserved (not yet emitted): v0.1 entity instancing.  v0.2 packages use
+    # a different ``instances`` form ({id, component, transform}); see
+    # ycpkg_product_definition.
     instances:
       - id: gear_a
         entity: geometry/entities/gear_primary.json
@@ -114,6 +127,8 @@ High-level structure:
         entity: geometry/entities/bolt_m10.json
         count: 100
 
+    # Reserved (not yet emitted): DSL sources are currently stored as the
+    # ``dsl-source`` attachment shown below.
     source:
       modules:
         - id: involute_gear
@@ -130,7 +145,7 @@ High-level structure:
             - path: scripts/custom_helpers.py
               hash: sha256:…
 
-    metadata:
+    metadata:                 # reserved (not yet emitted)
       requirements: metadata/requirements.yaml
       history: metadata/history.log
 
@@ -193,14 +208,17 @@ High-level structure:
         hash: sha256:…
 
     attachments:
+      - id: dsl-source          # written by python -m yapcad.dsl run --package
+        path: attachments/source.dsl
+        hash: sha256:…
+        format: dsl
+        purpose: DSL source code for BUILD command
       - id: prompt
         path: attachments/design_prompt.txt
         description: "LLM prompt that generated initial geometry"
         hash: sha256:…
 
-    Sketch entities now persist a `primitives` array alongside their sampled `polylines`. Each primitive captures the original parametric definition—`line`, `circle`, `arc`, `catmullrom`, `nurbs`, or explicit `polyline`—so geometry exchanged between yapCAD agents retains full fidelity. Export tools (e.g., `tools/ycpkg_export.py`) can therefore emit native DXF entities instead of approximating curves with short segments.
-
-    provenance:
+    provenance:               # reserved (not yet emitted)
       parent: null
       revisions:
         - version: 0.0.1
@@ -216,9 +234,18 @@ High-level structure:
 
 Key notes:
 
-- ``hash`` values use lowercase algorithm names (``sha256``, ``blake3``, …).
+- ``hash`` values are ``sha256:<hex>`` (see section 6).
 - ``geometry.primary.entities`` lists IDs found in the JSON geometry file to speed lookup.
+- ``materials`` (when present) is the material table described in
+  :doc:`material_schema_spec`; ``validation`` is written by
+  ``tools/ycpkg_analyze.py``; ``signatures`` by the signing API
+  (:doc:`signing_spec`).
 - ``extensions`` is the sanctioned namespace for custom data.
+- Sketch entities persist a ``primitives`` array alongside their sampled
+  ``polylines``.  Each primitive keeps the parametric definition (``line``,
+  ``circle``, ``arc``, ``catmullrom``, ``nurbs`` or ``polyline``), so
+  ``tools/ycpkg_export.py`` can write native DXF entities instead of short
+  segments.
 
 
 3.1 Validation Plan Files
@@ -298,112 +325,99 @@ high-value metrics to make the outcome machine readable.
 
 
 
-4. CLI Workflow
----------------
+4. Command-Line Tools
+---------------------
 
+yapCAD installs no ``yapcad`` command.  Packages are built with the DSL
+runner and inspected with the scripts in ``tools/``.  Run them with
+``src/`` on ``PYTHONPATH`` (or with yapCAD installed).
 
 4.1 Package Creation
 ~~~~~~~~~~~~~~~~~~~~
 
+.. code-block:: bash
 
-``yapcad package create <source.py> -o my_design.ycpkg/ [options]``
+   python -m yapcad.dsl run design.dsl MAKE_PART -p width=40 \
+       --package build/part.ycpkg --name part --version 0.1.0 --force
+
+``--package`` runs the command and packages its result instead of writing a
+raw STEP/STL/DXF file.  ``--name``, ``--version`` and ``--description`` fill
+the manifest; ``-f``/``--force`` replaces an existing package directory.  The
+DSL source is copied to ``attachments/source.dsl`` and the command, parameters
+and source hash are recorded under ``generator.dsl``.  A command that emits an
+assembly compound produces a ``ycpkg-spec-v0.2`` package; anything else
+produces ``ycpkg-spec-v0.1``.  ``--component-export stl|step`` (repeatable)
+writes component-local manufacturing models for v0.2 packages; see
+:doc:`ycpkg_manufacturing`.
+
+From Python, use ``yapcad.dsl.package_from_dsl(...)`` or the package API in
+section 5.
+
+4.2 Validation
+~~~~~~~~~~~~~~
+
+.. code-block:: bash
+
+   python tools/ycpkg_validate.py build/part.ycpkg [--strict]
+
+Checks the manifest schema, that every referenced file (primary and derived
+geometry, exports, attachments, and for v0.2 component geometry, the assembly
+record and the BOM) exists and matches its hash, that geometry JSON loads, the
+``materials`` table, and the v0.2 product-definition invariants.  ``--strict``
+adds warnings (missing hashes on exports/attachments, materials without
+properties, make components without revision or manufacturing metadata, buy
+components without procurement metadata).  Exit status is 0 when the package
+is valid and 1 otherwise.  Validation does not check signatures; use
+``verify_package`` (see :doc:`signing_spec`).
+
+4.3 Analysis
+~~~~~~~~~~~~
+
+.. code-block:: bash
+
+   python tools/ycpkg_analyze.py build/part.ycpkg --plan validation/plans/volume-check.yaml
 
 Steps:
-1. Run user-supplied script to generate geometry.
-2. Collect metadata from geometry objects.
-3. Emit ``geometry/primary.json`` via ``geometry_to_json``.
-4. Optionally run exports (``--export step,stl``).
-5. Assemble manifest and write to disk.
 
-4.2 Validation & Analysis
-~~~~~~~~~~~~~~~~~~~~~~~~~
+1. Load the manifest and the plan (path relative to the package root), adding
+   the plan to ``manifest.validation.plans`` if it is not already listed.
+2. Prepare ``validation/results/<plan_id>/``.
+3. Run the registered backend adapter (``yapcad``, ``calculix`` and, when
+   FEniCSx is installed, ``fenics``; more can register via
+   ``register_backend``).  If no adapter is registered for the plan's
+   backend, only the plan metadata is recorded, with the status given by
+   ``--status`` (default ``pending``).
+4. Write ``summary.json`` and update ``manifest.validation.results``.
 
+The ``calculix`` backend generates an axisymmetric plate approximation,
+writes a CalculiX ``.inp`` file, runs ``ccx`` when present (recording
+deflection metrics), and marks the plan ``skipped`` if the solver cannot be
+found.  Plans and results are described in :doc:`validation_schema`.
+Automation should run validation first, then analysis plans.  One plan runs
+per invocation.
 
-``python tools/ycpkg_analyze.py my_design.ycpkg/ --plan validation/plans/bulkhead_fea.yaml``
+4.4 Export
+~~~~~~~~~~
 
-Steps:
-1. Load manifest and requested plan, merging any missing plan metadata into ``manifest.validation.plans``.
-2. Prepare a workspace under ``validation/results/<plan_id>/``.
-3. Invoke the registered backend adapter (CalculiX ships with yapCAD; additional solvers can register via ``register_backend``).
-4. Capture solver artefacts and summary metrics, update ``manifest.validation.results`` with status ``pending``/``passed``/``failed`` and timestamps.
+.. code-block:: bash
 
-``yapcad package validate`` continues to run structural manifest checks (geometry hashes, attachments). Automation pipelines should run both commands: package validation first, followed by any analysis plans. Future releases will expose ``yapcad package analyze`` as a consolidated entry point. The ``calculix`` backend generates an axisymmetric plate approximation, writes a CalculiX ``.inp`` file, executes ``ccx`` when present (and records deflection metrics), or marks the plan ``skipped`` if the solver binary cannot be located.
+   python tools/ycpkg_export.py build/part.ycpkg --format step --format stl [--output DIR] [--overwrite]
 
-4.3 Metadata Edit / Sync
-~~~~~~~~~~~~~~~~~~~~~~~~
+Formats are ``step``, ``step-analytic`` (native BREP for analytic surfaces
+when available), ``stl``, ``dxf`` (sketches) and ``all``.  Files go to
+``exports/`` unless ``--output`` is given.  The tool does **not** add the
+files to the manifest; register them yourself if they should be hashed and
+validated.
 
+4.5 Viewer
+~~~~~~~~~~
 
-``yapcad package annotate my_design.ycpkg/ --material "6061-T6"``
+.. code-block:: bash
 
-Updates geometry metadata via helper APIs, rewrites ``geometry/primary.json``, refreshes manifest hashes.
+   python tools/ycpkg_viewer.py build/part.ycpkg [--strict]
 
-4.4 Export Refresh
-~~~~~~~~~~~~~~~~~~
-
-
-``yapcad package export my_design.ycpkg/ --kind step``
-
-Regenerates exports, updates manifest.
-
-
-
-5. API Surface
---------------
-
-
-Implement Python helpers under ``yapcad.package``:
-
-- ``PackageManifest``: dataclass with ``load(path)``, ``save()``, ``recompute_hashes()``.
-- ``create_package(source: Callable, target_dir: Path, options)`` – drives creation workflow.
-- ``load_geometry(manifest: PackageManifest)`` – returns list of yapCAD entities.
-- ``update_metadata(manifest, modifier_fn)`` – convenience to mutate metadata and persist.
-- ``run_validation(manifest, plan_id, runner)`` – hooks to validation subsystem.
-- ``add_geometry_file(manifest, source_path, ...)`` – copy an external STEP/STL/etc. into ``geometry/derived/`` (or attachments) and register it in the manifest with hash + provenance.
-
-These APIs should be usable by both CLI and programmatic automation.
-
-
-
-6. Hashing Rules
-----------------
-
-
-- Use SHA-256 as default; allow override via CLI (``--hash blake3``).
-- Hashes computed over raw bytes; store as ``sha256:<hex>``.
-- When updating a file, manifest must be rewritten with new hash.
-
-
-
-7. Zipped Packages
-------------------
-
-
-- ``.ycpkg`` may be zipped (``zip -r my_design.ycpkg.zip my_design.ycpkg/``).
-- CLI must accept ``.zip`` by transparently mounting to temp dir.
-- Manifest should include ``packageFormat: directory|zip``.
-
-
-
-8. Future Enhancements
-----------------------
-
-The assembly-aware product definition, mixed make/buy BOM, and future PMI
-model are specified separately in :doc:`ycpkg_product_definition`.  The v0.2
-implementation is additive: entity-only packages remain v0.1 while packages
-created from retained DSL assemblies use the component/instance contract.
-
-- Layer-aware viewer interactions (already implemented) may evolve into annotated layer libraries.
-- DSL compilation pipeline will eventually support signed modules and hashed invocation metadata per entity.
-- Canonical-entity instancing will feed BOM generation utilities.
-- Digital signatures (``signatures`` section) referencing PKI chain.
-- Dependency graph for multi-part assemblies.
-- Delta packages storing overrides against a base ``.ycpkg``.
-Viewer & Validation Quick Reference
------------------------------------
-
-
-- ``tools/ycpkg_validate.py <package>`` – verifies hashes and geometry JSON.
-- ``tools/ycpkg_viewer.py <package>`` – launches the interactive viewer.
+Launches the interactive viewer (needs the ``viewer`` extra, pyglet 1.5).
+``--strict`` runs strict validation first.
 
 **3D Viewer Controls:**
 
@@ -422,12 +436,89 @@ coordinate exceeds the bounding box center; negative (−) keeps geometry below 
 
 - Same layer toggles (``1-9``, ``0``), pan/zoom, and help overlay (``H``/``F1``)
 
+4.6 Planned (not implemented)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-4.5 DSL Compilation & Canonical Entities
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+- A single ``yapcad package`` command (create, validate, analyze, annotate,
+  export).
+- Metadata annotation in place (``--material``), rewriting
+  ``geometry/primary.json`` and refreshing hashes.
+- Export refresh that updates the manifest.
+- DSL module compilation into ``geometry/entities/`` with ``source.modules``
+  records, and DSL-invocation assembly into v0.1 ``instances``.
+- Running every plan in a package in one call.
 
 
-- ``yapcad dsl compile src/involute_gear.dsl`` parses the DSL module, emits canonical solids/sketches under ``geometry/entities/``, and records exported commands in the manifest ``source.modules`` block.
-- ``yapcad package assemble --dsl module:command=params`` resolves DSL invocations, deduplicates canonical geometry, and populates the ``instances/`` directory plus ``manifest.instances`` entries.
-- Python fallback blocks inside DSL modules must live under ``scripts/`` and are listed under ``source.runtime`` for reproducibility.
-- ``register_instance(entity_id, params, transform)`` helpers (TBD) will let higher-level assemblies reuse canonical geometry and populate ``manifest.instances``.
+5. API Surface
+--------------
+
+``yapcad.package`` exports:
+
+- ``PackageManifest`` – ``PackageManifest.load(path)``, ``save()``,
+  ``recompute_hashes()``, ``geometry_primary_path()``, ``get_materials()``,
+  and for v0.2 ``get_component(id)``, ``load_component_geometry(id)``,
+  ``load_assembly_record()``, ``load_bom()``.
+- ``create_package_from_entities(entities, target_dir, *, name, version, ...)``
+  – writes a v0.1 package.
+- ``create_package_from_assembly(assembly, target_dir, *, name, version, ...)``
+  – writes a v0.2 product-definition package.
+- ``load_geometry(manifest)`` – returns the list of yapCAD entities in
+  ``geometry/primary.json``.
+- ``add_geometry_file(manifest, source_path, ...)`` – copies an external
+  STEP/STL/etc. into ``geometry/derived/`` (or ``attachments/``) and records it
+  with hash and provenance.  It does not save the manifest; call
+  ``manifest.save()``.
+- ``validate_package(path, strict=False)`` – returns ``(ok, messages)``.
+- ``analyze_package(path, plan_path, status="pending")``,
+  ``load_analysis_plan``, ``register_backend``, ``available_backends``.
+- ``export_component_artifacts(assembly, manifest, ...)`` – see
+  :doc:`ycpkg_manufacturing`.
+- ``sign_package``, ``verify_package``, ``list_signatures`` – see
+  :doc:`signing_spec`.
+- ``view_package(path)`` – the interactive viewer.
+
+.. code-block:: python
+
+   from yapcad.geom3d_util import prism
+   from yapcad.package import create_package_from_entities, validate_package
+
+   create_package_from_entities([prism(10, 10, 10)], "cube.ycpkg",
+                                name="cube", version="0.1.0")
+   ok, messages = validate_package("cube.ycpkg")
+
+
+6. Hashing Rules
+----------------
+
+- Hashes are SHA-256 over the file's raw bytes, stored as ``sha256:<hex>``.
+- When a file changes, its manifest hash must be rewritten
+  (``PackageManifest.recompute_hashes()``).
+- The ``hash_algorithm`` argument of the create functions accepts other
+  ``hashlib`` names, but the validator always recomputes SHA-256, so a
+  package hashed otherwise fails validation.  Other algorithms (e.g.
+  ``blake3``) are planned (not implemented).
+
+
+7. Zipped Packages
+------------------
+
+Planned (not implemented).  The intent: a ``.ycpkg`` may be zipped
+(``zip -r my_design.ycpkg.zip my_design.ycpkg/``), tools accept the ``.zip``
+by unpacking it to a temporary directory, and the manifest records
+``packageFormat: directory|zip``.  Today every tool needs the directory form.
+
+
+8. Future Enhancements
+----------------------
+
+The assembly-aware product definition, mixed make/buy BOM, and future PMI
+model are specified separately in :doc:`ycpkg_product_definition`.  The v0.2
+implementation is additive: entity-only packages remain v0.1 while packages
+created from retained DSL assemblies use the component/instance contract.
+Manifest signatures are implemented; see :doc:`signing_spec`.
+
+- Layer-aware viewer interactions (already implemented) may evolve into annotated layer libraries.
+- DSL compilation pipeline will eventually support signed modules and hashed invocation metadata per entity.
+- Signatures referencing a PKI chain (today's signatures use individual GPG/SSH keys).
+- Delta packages storing overrides against a base ``.ycpkg``.
+- Python fallback blocks inside DSL modules stored under ``scripts/`` and listed under ``source.runtime``.

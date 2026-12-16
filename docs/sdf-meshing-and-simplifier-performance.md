@@ -1,5 +1,12 @@
 # Feature-size responsive meshing and simplifier performance
 
+**Status (1.2.0): historical.** This note records the measurements and the
+plan as they stood before the work it proposed. Union culling
+(`ops._eval_union`, "Fix one"), the compiled tape backends (numba for
+meshing; wgpu for previews only) and adaptive dual contouring ("Fix two",
+see `sdf-adaptive-contouring.md`) have since landed, and engraved block
+text that refused at resolution 490 now meshes closed (that note, §1). The code excerpts and figures below are from before them.
+
 Meshing a field and then simplifying it is currently the expensive half of
 yapCAD's SDF tier, and for parts whose features are much smaller than the part
 it is also the incorrect half. This note records what the cost actually is,

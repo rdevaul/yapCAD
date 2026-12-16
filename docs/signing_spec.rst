@@ -2,15 +2,15 @@ Package Signing Specification
 =============================
 
 **Version:** ``ycpkg-signing-v1.0``
-**Status:** Implemented – yapCAD 1.0
+**Status:** Implemented (Python API; no command-line tool yet)
 
 1. Overview
 -----------
 
-This document specifies a provisional package signing system for yapCAD
-packages (``.ycpkg``). The system leverages existing PKI infrastructure
-(GPG or SSH keys) to allow individual contributors to sign packages
-without requiring a centralized authority.
+This document specifies the package signing system for yapCAD
+packages (``.ycpkg``), implemented in ``yapcad.package.signing``. The system
+leverages existing PKI infrastructure (GPG or SSH keys) to allow individual
+contributors to sign packages without requiring a centralized authority.
 
 **Goals:**
 
@@ -19,7 +19,7 @@ without requiring a centralized authority.
 - Support offline verification (no network required)
 - Provide clear trust semantics for automation pipelines
 
-**Non-Goals (deferred to 1.1+):**
+**Non-Goals (deferred to future releases):**
 
 - Multi-signature approval workflows
 - Delegation and authority chains
@@ -69,6 +69,16 @@ This provides:
 - Manifest already contains hashes of all files
 - Efficient verification (hash manifest, verify signature)
 
+Verifying a signature proves only that the manifest is unchanged.  To check
+that the files still match the hashes the manifest records, also run
+``validate_package`` (``tools/ycpkg_validate.py``); validation does not look
+at signatures, and signature verification does not look at files.
+
+Because everything outside ``signatures`` is signed, **any** manifest change
+invalidates existing signatures — including recording analysis results with
+``tools/ycpkg_analyze.py``, adding exports, or ``recompute_hashes()``.  Finish
+modifying a package before signing it.
+
 3.1 Canonical Manifest Format
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -109,32 +119,28 @@ Signatures are stored in the manifest:
        timestamp: "2025-12-30T15:30:00Z"
        signature_file: "signatures/manifest.sig.asc"
        
-     - signer: "Bob Engineer <bob@example.com>"
+     - signer: "bob@example.com"
        method: ssh
-       key_fingerprint: "SHA256:abcd1234..."
-       public_key_file: "signatures/bob.pub"
+       key_id: "SHA256:abcd1234..."
        timestamp: "2025-12-30T16:00:00Z"
-       signature_file: "signatures/manifest.sig.bob"
+       signature_file: "signatures/manifest.sig.bob_example.com"
 
 4.1 Signature Entry Fields
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Required:**
+Every entry has the same five fields:
 
+- ``signer``: for GPG, the first user ID of the signing key; for SSH, the
+  key's comment (from ``ssh-keygen -lf``).  ``sign_package(signer_name=...)``
+  overrides it.  This is the signer's *claim*; trust decisions use the
+  verified key, not this field.
 - ``method``: ``gpg`` or ``ssh``
-- ``timestamp``: ISO 8601 timestamp of signing
-- ``signature_file``: Path to signature file (relative to package root)
+- ``key_id``: for GPG, the key ID; for SSH, the key's ``SHA256:`` fingerprint
+- ``timestamp``: ISO 8601 timestamp of signing (self-reported)
+- ``signature_file``: path to the signature file, relative to the package root
 
-**For GPG signatures:**
-
-- ``signer``: User ID from signing key
-- ``key_id``: GPG key ID (short or long form)
-
-**For SSH signatures:**
-
-- ``signer``: Identifier (name, email)
-- ``key_fingerprint``: SSH key fingerprint (SHA256 format)
-- ``public_key_file``: Path to public key file (optional, for self-contained packages)
+Public keys are not stored in the package; verifiers supply them through
+their GPG keyring or an SSH ``allowed_signers`` file.
 
 5. Package Layout
 -----------------
@@ -145,66 +151,70 @@ Signatures are stored in the manifest:
    ├── manifest.yaml
    ├── geometry/
    │   └── primary.json
-   ├── signatures/                    # Signature files
-   │   ├── manifest.sig.asc           # GPG signature
-   │   ├── manifest.sig.bob           # SSH signature (Bob)
-   │   └── bob.pub                    # Bob's public key (optional)
+   ├── signatures/                          # Signature files
+   │   ├── manifest.sig.asc                 # GPG signature
+   │   └── manifest.sig.bob_example.com     # SSH signature (from the key comment)
    └── ...
 
-6. CLI Operations
------------------
+A GPG signature is always written to ``signatures/manifest.sig.asc``, so a
+second GPG signature added with ``add=True`` overwrites the first one's file.
+SSH signature files are named after the key comment (first 20 characters,
+with ``@``, spaces and ``/`` replaced by ``_``).
+
+6. Signing and Verifying (Python API)
+-------------------------------------
+
+There is no command-line tool for signing yet; use the API in
+``yapcad.package`` (also importable from ``yapcad.package.signing``).
 
 6.1 Signing a Package
 ~~~~~~~~~~~~~~~~~~~~~
 
-.. code-block:: bash
+.. code-block:: python
 
-   # Sign with GPG (uses default key)
-   python -m yapcad.package sign my_design.ycpkg/
-   
-   # Sign with specific GPG key
-   python -m yapcad.package sign my_design.ycpkg/ --gpg-key ABCD1234
-   
-   # Sign with SSH key
-   python -m yapcad.package sign my_design.ycpkg/ --ssh-key ~/.ssh/id_ed25519
-   
-   # Add signature (don't replace existing)
-   python -m yapcad.package sign my_design.ycpkg/ --add
+   from yapcad.package import sign_package
+
+   # GPG, default key (gpg --detach-sign)
+   sign_package("my_design.ycpkg", method="gpg")
+
+   # GPG, specific key
+   sign_package("my_design.ycpkg", method="gpg", key_id="ABCD1234")
+
+   # SSH (ssh-keygen -Y sign, namespace "ycpkg")
+   sign_package("my_design.ycpkg", method="ssh", key_path="~/.ssh/id_ed25519")
+
+   # Add a signature instead of replacing the existing list
+   sign_package("my_design.ycpkg", method="ssh",
+                key_path="~/.ssh/reviewer_key", add=True)
+
+``sign_package`` returns a ``SignatureInfo`` and raises ``SigningError`` on
+failure (missing manifest, missing key, tool not installed, signing failed).
 
 6.2 Verifying Signatures
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-.. code-block:: bash
+.. code-block:: python
 
-   # Verify all signatures
-   python -m yapcad.package verify my_design.ycpkg/
-   
-   # Verify specific signer
-   python -m yapcad.package verify my_design.ycpkg/ --signer alice@example.com
-   
-   # Verify with allowed signers file (SSH)
-   python -m yapcad.package verify my_design.ycpkg/ --allowed-signers ~/.ssh/allowed_signers
-   
-   # Verify with GPG keyring
-   python -m yapcad.package verify my_design.ycpkg/ --gpg-keyring custom.gpg
+   from yapcad.package import verify_package
+
+   result = verify_package("my_design.ycpkg",
+                           allowed_signers="trusted_signers")  # SSH trust
+   result = verify_package("my_design.ycpkg", gpg_keyring="custom.gpg")  # GPG trust
+
+   for sig in result.signatures:
+       print(sig.signer, sig.method.value, sig.status.value, sig.error_message)
 
 6.3 Listing Signatures
 ~~~~~~~~~~~~~~~~~~~~~~
 
-.. code-block:: bash
+.. code-block:: python
 
-   python -m yapcad.package signatures my_design.ycpkg/
-   
-   # Output:
-   # Signatures for my_design.ycpkg:
-   #   1. Alice Developer <alice@example.com>
-   #      Method: gpg, Key: ABCD1234
-   #      Signed: 2025-12-30T15:30:00Z
-   #      Status: VALID
-   #   2. Bob Engineer <bob@example.com>
-   #      Method: ssh, Key: SHA256:abcd1234...
-   #      Signed: 2025-12-30T16:00:00Z
-   #      Status: VALID (key in package)
+   from yapcad.package import list_signatures
+
+   for sig in list_signatures("my_design.ycpkg"):
+       print(sig.signer, sig.method.value, sig.key_id, sig.timestamp)
+
+``list_signatures`` reads the manifest entries only; it verifies nothing.
 
 7. Verification Semantics
 -------------------------
@@ -237,24 +247,20 @@ For SSH signatures:
 7.3 Verification Output
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-.. code-block:: json
+``verify_package`` returns a ``VerificationResult``:
 
-   {
-     "package": "my_design.ycpkg",
-     "manifest_hash": "sha256:abcd1234...",
-     "signatures": [
-       {
-         "signer": "Alice Developer <alice@example.com>",
-         "method": "gpg",
-         "status": "VALID",
-         "key_id": "ABCD1234EFGH5678",
-         "timestamp": "2025-12-30T15:30:00Z"
-       }
-     ],
-     "overall_status": "VALID",
-     "trusted_signers": 1,
-     "untrusted_signers": 0
-   }
+- ``package_path`` and ``manifest_hash`` (``sha256:<hex>`` of the canonical
+  manifest);
+- ``signatures``: one ``SignatureInfo`` per manifest entry, with ``signer``,
+  ``method``, ``key_id``, ``timestamp``, ``signature_file``, ``status`` (a
+  ``VerificationStatus``) and ``error_message``.  For a trusted signature,
+  ``signer`` is the verified principal, not the name the manifest claims;
+- ``errors`` and ``warnings`` (e.g. "Package has no signatures");
+- properties ``is_valid`` (at least one ``VALID`` signature),
+  ``trusted_signers``, ``untrusted_signers`` and ``overall_status``.
+
+There is no JSON or exit-code form yet; a CI gate can test
+``result.is_valid`` and exit accordingly.
 
 8. API Surface
 --------------
@@ -264,7 +270,9 @@ For SSH signatures:
    from yapcad.package.signing import (
        sign_package,
        verify_package,
+       list_signatures,
        SignatureMethod,
+       VerificationStatus,
        VerificationResult,
        SigningError,
    )
@@ -279,7 +287,7 @@ For SSH signatures:
    # Verify signatures
    result: VerificationResult = verify_package(
        package_path="my_design.ycpkg",
-       allowed_signers=Path("~/.ssh/allowed_signers"),
+       allowed_signers="trusted_signers",
    )
    
    if result.is_valid:
@@ -293,7 +301,9 @@ For SSH signatures:
 9.1 What Signing Provides
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-- **Integrity:** Detect modifications to any file in the package
+- **Integrity:** Detect modifications to the manifest, and, together with
+  ``validate_package`` (which checks every file against the manifest's
+  hashes), to any file the manifest records
 - **Attribution:** Identify who signed the package
 - **Non-repudiation:** Signer cannot deny signing (if key is secured)
 
@@ -331,8 +341,8 @@ SSH signatures use the same format as Git commit signing:
 Packages signed with SSH keys registered on GitHub can be verified using
 GitHub's ``/users/{username}/keys`` API (future enhancement).
 
-11. Future Extensions (1.1+)
-----------------------------
+11. Future Extensions
+---------------------
 
 - **Multi-signature requirements:** Require N of M signatures for approval
 - **Role-based signing:** Designer, reviewer, approver roles
@@ -346,18 +356,18 @@ GitHub's ``/users/{username}/keys`` API (future enhancement).
 
 .. code-block:: bash
 
-   # Designer creates and signs package
-   python -m yapcad.dsl run design.dsl MAKE_PART --package part.ycpkg
-   python -m yapcad.package sign part.ycpkg --ssh-key ~/.ssh/id_ed25519
-   
-   # Reviewer verifies, runs tests, adds signature
-   python -m yapcad.package verify part.ycpkg
-   python tools/ycpkg_analyze.py part.ycpkg --all
-   python -m yapcad.package sign part.ycpkg --add --ssh-key ~/.ssh/reviewer_key
-   
-   # CI pipeline verifies before deployment
-   python -m yapcad.package verify part.ycpkg --allowed-signers trusted_signers.txt
-   # Exit code 0 = valid, non-zero = invalid
+   # Designer builds the package, runs analysis, then signs (signing last,
+   # because recording results changes the manifest)
+   python -m yapcad.dsl run design.dsl MAKE_PART --package part.ycpkg --name part --version 0.1.0
+   python tools/ycpkg_analyze.py part.ycpkg --plan validation/plans/volume-check.yaml
+   python -c "from yapcad.package import sign_package; sign_package('part.ycpkg', method='ssh', key_path='designer_key')"
+
+   # Reviewer verifies, then adds a signature without modifying the package
+   python -c "from yapcad.package import sign_package; sign_package('part.ycpkg', method='ssh', key_path='reviewer_key', add=True)"
+
+   # CI checks files and signatures before deployment
+   python tools/ycpkg_validate.py part.ycpkg
+   python -c "import sys; from yapcad.package import verify_package; sys.exit(0 if verify_package('part.ycpkg', allowed_signers='trusted_signers').is_valid else 1)"
 
 13. See Also
 ------------

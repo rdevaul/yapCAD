@@ -63,6 +63,10 @@ try:
         major, minor = 1, 7
     if (major, minor) >= (1, 7):
         args = args[1:]
+    # The legacy pyglet viewer builds GL arrays at import time, which a
+    # mocked pyglet cannot support, so its page would only be an import
+    # error.  (yapcad.package.viewer imports fine against the mock.)
+    args.append(os.path.join(module_dir, "pyglet_drawable.py"))
 
     apidoc.main(args)
 
@@ -116,6 +120,7 @@ autodoc_mock_imports = [
     'flask',
     'flask_cors',
     'flask_socketio',
+    'pyglet',
 ]
 
 # Enable MyST so the Markdown docs in the toctree (DSL Guide/Tutorial/Reference,
@@ -179,7 +184,6 @@ exclude_patterns = [
     'historical/*',
     'SKILL-REPO-PROTOCOL.md',
     'YAPCAD-V2-VISION.md',
-    'yapCADfoundations.md',
 ]
 
 # The reST default role (used for this markup: `text`) to use for all documents.

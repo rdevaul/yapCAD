@@ -76,7 +76,7 @@ command make_flange(
     flange = difference(flange, hole2)
 
     # Position at 180 degrees (negative X)
-    neg_bcr: float = 0.0 - bolt_circle_radius
+    neg_bcr: float = -bolt_circle_radius
     hole3: solid = translate(bolt_hole_z, neg_bcr, 0.0, 0.0)
     flange = difference(flange, hole3)
 
@@ -164,7 +164,7 @@ python -m yapcad.dsl check pipe_fitting.dsl
 
 Expected output:
 ```
-OK: pipe_fitting.dsl passed type checking
+OK: pipe_fitting.dsl - 3 command(s), no errors
 ```
 
 ### Step 3: List Available Commands
@@ -177,10 +177,15 @@ python -m yapcad.dsl list pipe_fitting.dsl
 
 Expected output:
 ```
-Commands in pipe_fitting.dsl:
+Module: pipe_fitting
+Commands (3):
+  make_flange(outer_diameter: float, inner_diameter: float, thickness: float, ...) -> solid
   MAKE_PIPE_FITTING(body_length: float = 100.0, body_outer_diameter: float = 50.0, ...) -> solid
   MAKE_PIPE_BODY(length: float = 100.0, outer_diameter: float = 50.0, wall_thickness: float = 5.0) -> solid
 ```
+
+The list includes the `make_flange` helper: lowercase names are a convention
+for helpers, not a way of hiding them.
 
 ### Step 4: Generate Geometry
 
@@ -211,14 +216,16 @@ python -m yapcad.dsl run pipe_fitting.dsl MAKE_PIPE_FITTING \
 This creates:
 ```
 pipe_fitting.ycpkg/
-├── manifest.yaml          # Package metadata
+├── manifest.yaml          # Package metadata and provenance
 ├── geometry/
 │   └── primary.json       # yapCAD geometry format
-├── exports/
-│   └── model.step         # STEP export
-└── src/
-    └── pipe_fitting.dsl   # Source DSL (if packaged)
+└── attachments/
+    └── source.dsl         # The DSL source that built it
 ```
+
+STEP files are not written into the package by `--package`; generate them
+with the package export tool and register them under `exports` (see the
+[package specification](ycpkg_spec.rst)).
 
 ### Step 6: View the Package
 
@@ -265,8 +272,7 @@ command make_elbow_path(
     seg1: path3d = path3d_line(p0, p1)
     seg2: path3d = path3d_line(p1, p2)
 
-    segments: list<path3d> = [seg1, seg2]
-    emit make_path3d(segments)
+    emit make_path3d(seg1, seg2)
 
 command MAKE_ELBOW(
     outer_diameter: float = 50.0,
@@ -305,11 +311,13 @@ command MAKE_ELBOW(
 Use `print()` for debugging intermediate values:
 
 ```python
-command DEBUG_EXAMPLE(x: float) -> solid:
+command DEBUG_EXAMPLE(x: float = 5.0) -> solid:
     intermediate: float = x * 2.0
     print("intermediate value:", intermediate)
-    # ...
+    emit box(intermediate, intermediate, 1.0)
 ```
+
+A command that prints is not memoized: it runs on every call.
 
 ### Parameter Validation
 
@@ -319,20 +327,22 @@ Always validate parameters with `require`:
 command SAFE_CYLINDER(radius: float, height: float) -> solid:
     require radius > 0.0
     require height > 0.0
-    # ...
+    emit cylinder(radius, height)
 ```
 
 ### Naming Conventions
 
-- `UPPERCASE_NAMES`: Exported commands (visible in CLI)
-- `lowercase_names`: Helper commands (internal use)
+- `UPPERCASE_NAMES`: entry points, the commands a user runs
+- `lowercase_names`: helpers, composed by other commands
+
+This is a convention only; `dsl list` shows, and `dsl run` runs, both.
 
 ### Angle Units
 
 Geometry/transform functions (`rotate`, `rotate_2d`, `arc`, `ellipse`) take
 angles in **degrees**. The trig math functions (`sin`, `cos`, `tan`) take
 **radians**. When you compute a position with trig, wrap the angle in
-`radians(...)`:
+`radians(...)` (a fragment):
 
 ```python
 rotated: solid = rotate(part, 0.0, 0.0, 45.0)        # degrees — no conversion
@@ -344,17 +354,19 @@ Mixing them type-checks but produces wrong geometry. See the
 
 ### Boolean Operations
 
-When combining many parts, chain unions efficiently:
+When combining many parts, avoid deep nesting (fragments, with `a` to `d`
+solids):
 
 ```python
 # Instead of:
 # result = union(union(union(a, b), c), d)
 
 # Do:
-result: solid = a
-result = union(result, b)
-result = union(result, c)
-result = union(result, d)
+result: solid = union(a, b, c, d)          # union is variadic
+
+# Or, for a list:
+parts: list<solid> = [a, b, c, d]
+combined: solid = union_all(parts)
 ```
 
 ## Next Steps

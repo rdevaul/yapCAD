@@ -220,7 +220,8 @@ Apply rounded (fillet) or beveled (chamfer) edges to BREP solids::
 
 * Requires pythonocc-core (BREP environment)
 * Returns a new ``BrepSolid`` instance with modified edges
-* Edges that cannot be filleted/chamfered (too small, geometric constraints) are skipped
+* Edges that cannot be added to the operation are skipped; if the operation as a
+  whole fails, a ``RuntimeError`` is raised
 * For selective edge operations, use edge selection helpers (see below)
 * See ``examples/fillet_chamfer_demo.dsl`` for DSL usage examples
 
@@ -377,13 +378,14 @@ Get detailed information about an edge::
 Complete Example: Selective Filleting
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Here's a complete example showing how to apply fillets only to specific edges::
+Here's a complete example that rounds the four vertical corner edges of a
+box and the rim of its top face, leaving the bottom edges sharp::
 
     from yapcad.brep import brep_from_solid, fillet_edges
     from yapcad.brep_edge_select import (
         select_vertical_edges,
         select_top_edges,
-        intersect_edges
+        union_edges
     )
     from yapcad.geom3d_util import prism
 
@@ -391,13 +393,18 @@ Here's a complete example showing how to apply fillets only to specific edges::
     my_box = prism(20, 20, 10)
     brep = brep_from_solid(my_box)
 
-    # Select only the vertical edges at the top of the box
-    vertical = select_vertical_edges(brep)
-    top = select_top_edges(brep)
-    top_vertical = intersect_edges(vertical, top)
+    # The four vertical corner edges, and the four edges of the top face
+    corners = select_vertical_edges(brep)
+    rim = select_top_edges(brep)
+    edges = union_edges(corners, rim)   # 8 edges
 
     # Apply fillet only to these edges
-    filleted_box = fillet_edges(brep, top_vertical, radius=1.0)
+    filleted_box = fillet_edges(brep, edges, radius=1.0)
+
+``select_top_edges`` returns the edges lying *at* the top, which are
+horizontal, so intersecting it with ``select_vertical_edges`` gives an
+empty list; use ``select_edges_crossing_z`` for vertical edges that span a
+height.
 
 **Notes:**
 
@@ -440,7 +447,8 @@ Create smooth helical extrusions (twisted features) for gears, columns, and spir
 
 **Notes:**
 
-* Requires pythonocc-core (uses lofting for smooth surfaces)
+* With pythonocc-core this lofts an analytic BREP; without it, a watertight
+  twisted mesh is built instead (``extrude_region2d_mesh``)
 * Zero twist produces simple extrusion
 * Ideal for helical gears (use with involute gear profiles)
 
@@ -472,7 +480,7 @@ Key Functions
 * ``select_edges_crossing_z(brep_solid, z_value, tolerance)`` - Select edges spanning Z
 * ``select_top_edges(brep_solid, tolerance)`` - Select edges at maximum Z
 * ``select_bottom_edges(brep_solid, tolerance)`` - Select edges at minimum Z
-* ``select_edges_near_point(brep_solid, point, max_distance)`` - Select by proximity
+* ``select_edges_near_point(brep_solid, target_point, max_distance)`` - Select by proximity
 * ``select_edges_in_cylinder(brep_solid, center, radius, axis)`` - Select in cylindrical region
 * ``filter_curved_edges(edges)`` - Keep only curved edges
 * ``filter_linear_edges(edges)`` - Keep only linear edges
@@ -513,6 +521,12 @@ Key Functions
 * ``text_solid(text, height, depth, ...)`` - Create 3D extruded text
 * ``engrave_text(target, text, position, normal, ...)`` - Engrave text into solid
 * ``text_width(text, height, spacing, font)`` - Calculate text width for positioning
+* ``text_field(text, height, depth, ...)`` - Text as a signed distance field
+* ``text_on_surface(text, surface_center, surface_normal, up_direction, max_width, ...)`` - Text fitted and placed on a face
+* ``text_solid_fitted(text, max_width, depth, ...)`` - Text sized to fit a width
+
+See :doc:`text_guide` for the text functions and :doc:`fasteners_guide` for
+threaded fasteners.
 
 Testing
 -------

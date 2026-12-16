@@ -1,5 +1,5 @@
-yapCAD 1.0 Requirements & Roadmap
-=================================
+yapCAD Requirements & Roadmap
+=============================
 
 
 Vision
@@ -15,63 +15,49 @@ Guiding Principles
 - Openness: use documented schemas and standard formats (STEP, STL, JSON/YAML manifests) for interoperability.
 - Automation friendly: support LLM-driven design loops and continuous validation pipelines.
 
-Implementation Status (December 2025)
--------------------------------------
+Status at 1.2.0
+---------------
 
-This section reflects the **actual current state** of the codebase as of version 1.0.0rc1.
+**Implemented:**
 
-**Implemented and Working:**
+- ``.ycpkg`` packaging with manifest schema, geometry JSON (v0.3, carrying
+  field trees and construction provenance) and CLI tooling
+  (``tools/ycpkg_validate.py``, ``tools/ycpkg_export.py``,
+  ``tools/ycpkg_analyze.py``)
+- Three solid representations (see :doc:`representations`): triangle
+  meshes with closed, volume-correct booleans (native engine or
+  manifold3d); signed distance fields (``yapcad.sdf``) with exact
+  booleans, fillets, blends, offsets, shells and lattices, meshed by
+  dual contouring and simplified against the field; and optional
+  OpenCASCADE BREPs
+- A pure-Python core: everything except BREP solids, STEP import and
+  analytic STEP export works on a plain ``pip install`` (see
+  :doc:`installation`)
+- The DSL: lexer, parser, type checker and interpreter; the
+  ``python -m yapcad.dsl`` CLI with ``check``, ``run`` and ``list``; whole
+  designs built as fields with ``representation="sdf"``, or deferred
+  without meshing
+- Export: STL, DXF, STEP (faceted always; analytic with OCC); import: STL,
+  and STEP with OCC
+- Threaded fasteners to ISO 68-1 / ISO 965 and ASME B1.1, and involute,
+  helical, herringbone and bevel gears, as meshes or fields
+- Assemblies with datums, mates, kinematic chains and collision checks;
+  range-of-motion sweeps (``yapcad.rom``); headless field rendering
+  (``yapcad.render``)
+- Validation schemas (``yapcad.package.analysis.schema``: ``validate_plan``,
+  ``validate_result``) and analysis adapters (``AnalysisAdapter``, with
+  CalculiX, FEniCSx and native backends)
+- Package signing with GPG and SSH keys (``sign_package``,
+  ``verify_package``, ``list_signatures``; see :doc:`signing_spec`)
 
-- ``.ycpkg`` packaging with manifest schema and CLI tooling (``ycpkg_validate``, ``ycpkg_export``)
-- DXF export for 2D geometry (lines, arcs, ellipses, splines, polygons, regions)
-- STEP export (tessellated and analytic modes via ``YAPCAD_STEP_FORMAT=analytic``)
-- STL export and import (binary and ASCII formats)
-- STEP import with BREP topology preservation
-- BREP kernel with OCC integration for solid modeling (sweeps, lofts, booleans)
-- DSL with lexer, parser, type checker, and runtime interpreter
-- DSL CLI (``python -m yapcad.dsl``) with ``check``, ``run``, ``list`` commands
-- DSL builtins: primitives, booleans, transforms, sweeps (including adaptive), 2D regions
-- DSL conditional expressions (``value if condition else other``)
-- DSL list comprehensions with nested ``for`` clauses (``[f(x,y) for x in xs for y in ys if cond]``)
-- DSL functional combinators: ``union_all``, ``difference_all``, ``intersection_all``, ``sum``, ``product``, ``min_of``, ``max_of``, ``any_true``, ``all_true``, and 2D equivalents
-- 2D boolean operations (union, difference, intersection) with proper hole accumulation
-- Curve types: ellipse, catmull-rom splines, NURBS, parabola, hyperbola
-- Adaptive sweep operations with tangent-tracking profile orientation
-- Helical extrusion with smooth twisted surfaces (``helical_extrude()``)
-- Pattern generation: radial and linear patterns for 2D geometry, 3D solids, and surfaces
-- 627 regression tests across geometry, DSL, import/export, packaging, and validation
+**Not yet implemented:**
 
-**Partially Implemented:**
-
-- DSL packaging integration (``--package`` option works but provenance is basic)
-- FEA integration (demo in ``examples/thrust_structure/`` - not production-ready)
-- Package validation (basic schema validation, no solver orchestration)
-
-**Newly Implemented (December 2025 - January 2026):**
-
-- Validation test schema specification (``docs/validation_schema.rst``)
-- Validation schema code implementation (``yapcad.package.analysis.schema`` module)
-- Package signing with GPG and SSH keys (``docs/signing_spec.rst``)
-- ``sign_package()``, ``verify_package()`` APIs for cryptographic verification
-- ``validate_plan()``, ``validate_result()`` APIs for schema validation
-- YAML-based fastener catalog system with ISO metric and ASME unified thread specifications
-- DSL builtins for fastener generation (``metric_hex_bolt``, ``metric_hex_nut``, ``unified_hex_bolt``, ``unified_hex_nut``)
-- Emacs major mode for DSL syntax highlighting (``editors/yapcad-dsl-mode.el``)
-- DSL static verifiability: ``while`` loops removed, recursion depth limits with ``--recursion-limit``
-- DSL resource limits for list comprehensions (size and nesting depth limits)
-
-**Not Yet Implemented:**
-
-- Solver adapter framework (generalized FEA/simulation integration)
-- Multi-signature approval workflows (Phase 5 - deferred to 1.1)
-- Migration tooling for 0.x → 1.0 conversion
-- Full provenance chain with audit trails
-
-**Dependencies:**
-
-- **pythonocc-core (OCC)**: Required for BREP operations, STEP import/export, and solid booleans. Install via conda (see ``environment.yml``). Without OCC, yapCAD operates in 2D/tessellation-only mode.
-- **ezdxf**: Required for DXF export
-- **numpy**: Core dependency for geometry operations
+- STEP interchange and BREP modelling without conda (Phase 7 below)
+- Native mesh boolean performance on a par with manifold3d (Phase 7 below)
+- Multi-signature approval workflows, delegation and authority chains,
+  revocation lists, and full audit trails
+- Migration tooling for 0.x projects
+- Import of IGES, OBJ or 3MF
 
 Functional Requirements
 -----------------------
@@ -116,79 +102,14 @@ Non-Functional Requirements
 Roadmap & Milestones
 --------------------
 
+**Phases 1-6 [COMPLETE]** -- shared mesh/metadata foundations, ``.ycpkg``
+packaging, the DSL and validation layer, STEP/STL export and import with the
+OCC BREP kernel, provisional package signing, and the 1.0 release candidates
+(1.0.0rc1 in December 2025, rc2 in January 2026), followed by 1.1.0 in July
+2026. The planning documents for these
+phases are kept in ``docs/historical/``.
 
-**Phase 1 - Shared Foundations (v0.x) [COMPLETE]**
-
-- Mesh/metadata utilities, viewer refactor, and geometry JSON enhancements delivered.
-- STL/STEP exporters available.
-
-**Phase 2 - Project Packaging Prototype [COMPLETE]**
-
-- Manifest schema, ``.ycpkg`` layout, CLIs (``ycpkg_validate``, ``ycpkg_export``), external asset support.
-- Regression tests cover packaging round-trips.
-
-**Phase 3 - Parametric DSL & Validation Layer [LARGELY COMPLETE]**
-
-*Implemented:*
-
-- Full DSL implementation: lexer, parser, AST, type checker, symbol table, runtime interpreter
-- DSL CLI with ``check``, ``run``, ``list`` commands and ``--output``/``--package`` options
-- Extensive builtins: primitives, booleans, transforms, sweeps (including adaptive), regions, paths
-- 2D geometry: ellipse, catmull-rom, NURBS, polygon, disk, 2D booleans with hole accumulation
-- DXF export for 2D geometry visualization
-- Basic provenance tracking in DSL execution
-- **Conditional expressions**: ``value if condition else other`` syntax (December 2025)
-- **List comprehensions**: nested ``for`` clauses (``[f(x,y) for x in xs for y in ys if cond]``)
-- **Functional combinators** (December 2025):
-  - 3D boolean aggregation: ``union_all``, ``difference_all``, ``intersection_all``
-  - 2D boolean aggregation: ``union2d_all``, ``difference2d_all``, ``intersection2d_all``
-  - Numeric aggregation: ``sum``, ``product``, ``min_of``, ``max_of``
-  - Boolean aggregation: ``any_true``, ``all_true``
-
-*Remaining:*
-
-- Validation test schema implementation in code (schema specified in ``docs/validation_schema.rst``)
-- Solver adapter framework (generalize FEA demo)
-
-**Phase 4 - Export/Import Expansion [COMPLETE]**
-
-- STEP export: tessellated (default) and analytic (``YAPCAD_STEP_FORMAT=analytic``)
-- STEP import with BREP topology preservation
-- STL import/export (binary and ASCII)
-- DXF export for 2D geometry
-- Full BREP kernel with OCC integration
-
-**Phase 5 - Provenance & Security Enhancements [PARTIALLY COMPLETE]**
-
-*Implemented (December 2025):*
-
-- Provisional package signing with GPG and SSH keys (``docs/signing_spec.rst``)
-- ``sign_package()``, ``verify_package()``, ``list_signatures()`` APIs
-- Canonical manifest hashing for deterministic signatures
-- Verification status levels: VALID, VALID_UNTRUSTED, INVALID, ERROR
-- Basic hashing for geometry/assets (existing)
-
-*Deferred to 1.1:*
-
-- Multi-signature approval workflows
-- Delegation and authority chains
-- Revocation lists
-- Full audit trails
-
-**Phase 6 - Release yapCAD 1.0 [RC1 RELEASED]**
-
-Completed:
-
-- ✅ Phase 3 validation schema specified (``docs/validation_schema.rst``)
-- ✅ Phase 5 scope decided (provisional signing for 1.0, multi-sig for 1.1)
-- ✅ Validation schema code implementation (``yapcad.package.analysis.schema``)
-- ✅ Documentation alignment with implementation
-- ✅ All specifications updated to v1.0 status
-- ✅ Historical documents reorganized
-- ✅ DSL static verifiability (``while`` removed, recursion/comprehension limits)
-- ✅ 627 tests passing
-
-**Phase 7 - Dependency independence and native-engine performance [PLANNED, post-1.2]**
+**Phase 7 - Dependency independence and native-engine performance [PLANNED]**
 
 Both items below are about what ``pip install yapCAD`` alone can do.
 
@@ -246,20 +167,18 @@ benchmark to justify it.
 Dependencies & Tooling
 ----------------------
 
-**Required for full functionality:**
-
-- **pythonocc-core** (via conda): BREP operations, STEP import/export, solid booleans. Without this, yapCAD operates in reduced-functionality mode (2D geometry, tessellated solids only).
-
-**Included dependencies:**
-
-- ezdxf: DXF export
-- numpy: Core geometry operations
-- pyyaml: Manifest parsing
+**Required:** numpy, ezdxf, mpmath, mapbox-earcut and PyYAML, all from PyPI.
 
 **Optional:**
 
-- pyglet: Interactive viewer
-- FEniCSx/Gmsh: FEA validation (demo only)
+- pythonocc-core (conda-forge only): BREP solids, OCC booleans and fillets
+  on any edge, STEP import, analytic STEP export
+- manifold3d (``manifold`` extra): the preferred mesh boolean engine
+- numba (``fast`` extra): the compiled field backend for meshing and
+  previews; wgpu (``gpu`` extra): experimental GPU previews
+- trimesh and pymeshfix (``meshcheck`` extra): mesh checks and repair
+- pyglet (``viewer`` extra): the interactive viewer
+- FEniCSx and Gmsh: finite-element analysis (``environment-full.yml``)
 
 Risks & Mitigations
 -------------------
@@ -267,51 +186,13 @@ Risks & Mitigations
 - **Complex migration:** provide automated conversion scripts and dual-loading support during transition.
 - **Metadata proliferation:** keep schemas lean, allow opt-in extensions rather than mandatory fields.
 - **External tool dependencies:** isolate behind adapters, provide graceful degradation when unavailable.
-- **OCC dependency:** Document clearly that OCC is required for solid modeling; provide meaningful error messages when unavailable.
+- **OCC dependency:** keep BREP optional; ``has_brep()`` and the one-time
+  ``YapcadBrepUnavailableWarning`` say when it is missing, and fields cover
+  solid modelling without it.
 
 Open Questions
 --------------
 
-- ✅ Signature trust model - **resolved**: GPG/SSH PKI for 1.0, advanced workflows deferred to 1.1
+- ✅ Signature trust model - **resolved**: GPG/SSH PKI; advanced workflows not yet implemented
 - ✅ Validation test definition language specification - **resolved**: see ``docs/validation_schema.rst``
-- Integration story for non-visual viewers and headless pipelines
-
-Priorities for 1.0 Release
---------------------------
-
-**Required for 1.0:**
-
-1. **Documentation Accuracy** - Ensure all docs reflect actual implementation state (this document, ``dsl_spec.rst``, ``yapBREP.rst``).
-
-2. **DSL Reference Documentation** - Complete builtins reference with examples for all functions.
-
-3. **OCC Dependency Clarity** - Document that OCC is effectively required for solid modeling; update error messages.
-
-**Recommended for 1.0:**
-
-4. **Validation Test Schema** - ✅ COMPLETE (December 2025):
-   - ✅ Schema specified in ``docs/validation_schema.rst``
-   - ✅ Code implementation in ``yapcad.package.analysis.schema``
-
-5. **DSL Enhancements** - ✅ LARGELY COMPLETE (December 2025):
-   - ✅ Conditional expressions implemented
-   - ✅ List comprehensions with filter support
-   - ✅ Functional combinators (``union_all``, ``sum``, etc.)
-   - Remaining: better error messages with source context
-
-6. **Test Coverage** - Ensure new features (2D booleans, DXF export, adaptive sweep, functional combinators) have adequate test coverage.
-
-7. **Package Signing** - ✅ COMPLETE (December 2025):
-   - ✅ GPG and SSH signature support
-   - ✅ ``sign_package()``, ``verify_package()``, ``list_signatures()`` APIs
-   - ✅ Specification in ``docs/signing_spec.rst``
-
-**Defer to 1.1:**
-
-8. **Advanced Signing** - Multi-signature approval workflows, delegation, revocation.
-
-9. **Migration Tooling** - 0.x → 1.0 package conversion (API not yet stable enough).
-
-10. **Advanced Automation APIs** - Full LLM agent interfaces beyond current CLI.
-
-11. **Additional Import Formats** - IGES, OBJ, 3MF support.
+- ✅ Headless pipelines - **resolved** for images: ``yapcad.render`` renders fields with no display or GPU

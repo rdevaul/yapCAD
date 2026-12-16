@@ -32,17 +32,41 @@ python -m yapcad.dsl run myfile.dsl COMMAND_NAME
 # Run with parameters
 python -m yapcad.dsl run myfile.dsl COMMAND_NAME --param width=10.0 --param height=5.0
 
-# Export to STEP file
+# Export to a file: .step/.stp or .stl for a solid, .dxf for 2D geometry
 python -m yapcad.dsl run myfile.dsl COMMAND_NAME --output result.step
+python -m yapcad.dsl run myfile.dsl COMMAND_NAME --output result.stl
 
 # Export to package
 python -m yapcad.dsl run myfile.dsl COMMAND_NAME --package output.ycpkg
+
+# Build primitives, fasteners and gears as SDF fields instead of meshes
+python -m yapcad.dsl run myfile.dsl COMMAND_NAME --representation sdf --output part.stl
 
 # Increase recursion limit for deeply recursive designs
 python -m yapcad.dsl run myfile.dsl COMMAND_NAME --recursion-limit 500
 # Or via environment variable:
 YAPCAD_DSL_RECURSION_LIMIT=500 python -m yapcad.dsl run myfile.dsl COMMAND_NAME
 ```
+
+`run` options:
+
+| Option | Meaning |
+|---|---|
+| `-p`, `--param NAME=VALUE` | Set a command parameter (repeatable) |
+| `-o`, `--output FILE` | Write STEP (`.step`/`.stp`) or STL (`.stl`) for a solid, DXF (`.dxf`) for 2D geometry |
+| `-f`, `--force` | Overwrite an existing output |
+| `--package DIR` | Write a `.ycpkg` package instead (`--name`, `--version`, `--description`, `--component-export`) |
+| `--strict-step` / `--strict-stl` | Refuse faceted STEP / display-mesh STL fallbacks |
+| `--recursion-limit N` | Command call depth limit (default 100; env `YAPCAD_DSL_RECURSION_LIMIT`) |
+| `--representation mesh\|sdf` | Build primitives, fasteners and gears as meshes or SDF fields (default `mesh`; env `YAPCAD_DSL_REPRESENTATION`) |
+| `--sdf-cell MM` | Cell size SDF primitives are meshed at (env `YAPCAD_DSL_SDF_CELL_MM`) |
+| `--no-simplify` | With `--representation sdf`, keep the uniform meshes instead of simplifying finished parts against their fields (env `YAPCAD_SDF_SIMPLIFY=0`) |
+| `--defer-mesh` / `--no-defer-mesh` | With `--representation sdf`, mesh the finished field once at export, or every primitive on the way. Deferred is the default for SDF builds written to STL |
+| `--require-watertight` | Fail if the deferred STL mesh is not watertight |
+
+`run -o FILE` exits non-zero whenever it writes no file: a solid asked for
+as DXF, 2D geometry asked for as STEP or STL, and an unknown extension are
+all errors, and the message says which formats would work.
 
 ## Syntax Overview
 
@@ -73,7 +97,7 @@ command MAKE_PART(param: float, param2: float = 10.0) -> solid:
     emit result
 ```
 
-**Note:** Commands with UPPERCASE names are exported and visible to `dsl list`. Commands with lowercase names are helpers usable within the module but not directly callable from CLI.
+**Note:** By convention, UPPERCASE commands are a module's entry points and lowercase commands are helpers. This is a naming convention only: `dsl list` shows every command, and `dsl run` can run any of them.
 
 ## Cross-module imports
 
@@ -178,10 +202,9 @@ disk. `yapcad.dsl.modules.clear_module_cache()` forces a reload.
 (parameter-decorators)=
 ## Parameter Decorators
 
-Parameters in a `command` definition may carry a `@ui(...)` decorator that
-provides viewer and widget hints to the yapCAD workbench.  The decorator is
-**purely informational** — the evaluator ignores it completely, so it has no
-effect on geometry output or type-checking.
+A `command` may carry `@meta(...)` decorators, which annotate the solid it
+emits, and its parameters may carry a `@ui(...)` decorator, which gives
+viewer and widget hints to the yapCAD workbench.  Neither changes geometry.
 
 ### `@meta(...)` — Command Output Metadata
 
@@ -190,12 +213,12 @@ Placed on a `command` (or `def`) definition, before the parameter list.  Multipl
 key collision.
 
 ```python
-@meta(assembly.joint_kind="revolute", assembly.surface="flange_face")
-@meta(operation.kind="cut", operation.feature_kind="pocket")
+@meta(assembly.joint_kind="axial")
+@meta(operation.kind="subtract", operation.feature_kind="pocket")
 command MAKE_POCKET(
     depth: float @ui(widget="slider", min=1.0, max=50.0) = 10.0
 ) -> solid:
-    ...
+    emit box(20.0, 20.0, depth)
 ```
 
 #### Key syntax
@@ -205,8 +228,8 @@ Keys may be **plain identifiers** or **dotted namespace paths**:
 | Form | Example | Meaning |
 |------|---------|--------|
 | Plain | `label="Hinge bracket"` | Unnamespaced, free-form |
-| Dotted | `assembly.joint_kind="revolute"` | Namespaced to the v1.1 `assembly` namespace |
-| Dotted | `operation.kind="cut"` | Namespaced to the v1.1 `operation` namespace |
+| Dotted | `assembly.joint_kind="axial"` | Namespaced to the v1.1 `assembly` namespace |
+| Dotted | `operation.kind="subtract"` | Namespaced to the v1.1 `operation` namespace |
 
 Type-keyword words (`surface`, `solid`, `float`, …) are valid key segments even
 though the lexer classifies them as type tokens (e.g. `assembly.surface`).
@@ -242,7 +265,7 @@ section so viewers can draw its magnetization and EM tools can pick it up:
 @meta(material={"name": "N52"},
       magnet={"M": [0.0, 1.0, 0.0], "Br_T": 1.28})
 command RING_MAGNET() -> solid:
-    ...
+    emit difference(cylinder(10.0, 5.0), translate(cylinder(4.0, 7.0), 0.0, 0.0, -1.0))
 ```
 
 | Key | Type | Meaning |
@@ -266,9 +289,8 @@ one or more `@meta` decorators are present:
   "name": "MAKE_POCKET",
   "params": [...],
   "meta_hint": {
-    "assembly.joint_kind": "revolute",
-    "assembly.surface": "flange_face",
-    "operation.kind": "cut",
+    "assembly.joint_kind": "axial",
+    "operation.kind": "subtract",
     "operation.feature_kind": "pocket"
   }
 }
@@ -276,10 +298,17 @@ one or more `@meta` decorators are present:
 
 #### Evaluator behaviour
 
-`@meta` is **evaluator-transparent** — it has no effect on geometry evaluation,
-type-checking, or the emitted value.  Downstream consumers (workbench, mechatron
-graph, assembly dashboard) read `meta_hint` from the command descriptor and apply
-the v1.1 namespace helpers to annotate the resulting solid.
+`@meta` never changes geometry, but it is not ignored:
+
+- `dsl check` warns about keys it does not know: W310 for an unknown
+  namespace or root field, W311 for an unknown `assembly.*` field, W312 for
+  an unknown `operation.*` field.
+- When the command emits a solid, the evaluator writes the hints into that
+  solid's metadata through the v1.1 namespace helpers
+  (`yapcad.dsl.meta_apply.apply_meta_hint`). A value outside an enum
+  vocabulary above fails the run.
+- Consumers such as the workbench can also read `meta_hint` from the command
+  descriptor.
 
 ---
 
@@ -294,7 +323,7 @@ command MY_PART(
     label:     string @ui(label="Name", group="Metadata")              = "part",
     thickness: float = 3.0   # no @ui — plain parameter, no widget hint
 ) -> solid:
-    ...
+    emit cylinder(radius, thickness)
 ```
 
 #### Recognised keys
@@ -311,29 +340,6 @@ command MY_PART(
 
 All key values must be **literals** (strings, numbers, booleans, or lists of
 literals).  Non-literal expressions are accepted by the parser but stringified.
-
-#### Magnets
-
-yapCAD has no magnet primitive.  Mark a permanent magnet with a `magnet`
-section so viewers can draw its magnetization and EM tools can pick it up:
-
-```python
-@meta(material={"name": "N52"},
-      magnet={"M": [0.0, 1.0, 0.0], "Br_T": 1.28})
-command RING_MAGNET() -> solid:
-    ...
-```
-
-| Key | Type | Meaning |
-|-----|------|---------|
-| `magnet.M` | 3-vector | Magnetization direction in the part's own frame (normalised by consumers) |
-| `magnet.Br_T` | float | Remanence, tesla |
-| `magnet.Hcj_kA_m` | float, optional | Intrinsic coercivity, kA/m |
-| `magnet.grade` | string, optional | Grade name, e.g. `"N52"` |
-| `magnet.pattern` | string, optional | `"axial"` (default), `"diametric"` or `"radial"`; with `"radial"`, `M` is ignored and the field points away from the part's axis |
-
-The direction is in the part's frame, so it turns with the part when an
-assembly places it.  `compound` keeps each child's `magnet` section.
 
 #### Surfaced through the service API
 
@@ -397,6 +403,7 @@ value from current widget state rather than emitting geometry.
 | `region2d` | Closed 2D region | `rectangle()`, `regular_polygon()`, `polygon()`, `disk()` |
 | `solid` | 3D solid volume | `box()`, `cylinder()`, `sphere()`, etc. |
 | `edge` | BREP edge handle for selective finishing | `select_vertical_edges(solid, tolerance)` |
+| `assembly` | Handle for parts, mates and joints | `assembly(name)`; see Assembly Solving and Posing below |
 
 ### Generic Types
 
@@ -405,6 +412,17 @@ value from current widget state rather than emitting geometry.
 | `list<T>` | List of elements | `list<float>`, `list<point>`, `list<solid>` |
 
 ## Built-in Functions
+
+Signatures below are written `name(param: type, ...) -> type`. Arguments may
+be passed by position or by name, using the parameter names shown:
+
+```python
+plate: solid = box(width=40.0, depth=20.0, height=3.0)
+gear: solid = miter_gear(24, 1.5, 8.0, backlash_mm=0.25)
+```
+
+Positional arguments come first. An unknown name (E273), a name given twice
+(E275) or a missing required argument (E271) is a type error.
 
 ### Math Functions
 
@@ -433,8 +451,8 @@ log10(x: float) -> float        # base-10 logarithm
 floor(x: float) -> int
 ceil(x: float) -> int
 round(x: float) -> int
-min(a: float, b: float, ...) -> float  # variadic
-max(a: float, b: float, ...) -> float  # variadic
+min(a: float, b: float, ...) -> float  # two or more arguments
+max(a: float, b: float, ...) -> float  # two or more arguments
 
 # Angle conversion
 radians(degrees: float) -> float
@@ -467,8 +485,8 @@ rectangle(width: float, height: float) -> region2d
 rectangle(width: float, height: float, center: point2d) -> region2d
 
 # Regular polygon
-regular_polygon(sides: int, radius: float) -> region2d
-regular_polygon(sides: int, radius: float, center: point2d) -> region2d
+regular_polygon(n: int, radius: float) -> region2d
+regular_polygon(n: int, radius: float, center: point2d) -> region2d
 
 # Polygon from list of points
 polygon(points: list<point>) -> region2d
@@ -541,7 +559,7 @@ region_from_spline(spline, segments: int = 64) -> region2d
 
 ```python
 # Create a path3d from segments
-make_path3d(segments...) -> path3d  # variadic
+make_path3d(segment: path3d, ...) -> path3d  # variadic: make_path3d(seg1, seg2, seg3)
 
 # Line segment for path3d
 path3d_line(start: point3d, end: point3d) -> path3d
@@ -605,7 +623,9 @@ spherical_shell(outer_diameter: float, wall_thickness: float) -> solid
 involute_gear(teeth: int, module_mm: float, pressure_angle: float, face_width: float) -> solid
 
 # Spherical-involute straight bevel gear. Axis is +Z; pitch apex is the
-# origin; the large end is away from the apex. Requires pythonocc-core.
+# origin; the large end is away from the apex. Built as an OCC BREP when
+# pythonocc-core is available; without it, or with --representation sdf,
+# as an SDF field.
 straight_bevel_gear(
     teeth: int,
     mate_teeth: int,
@@ -638,12 +658,12 @@ sun_gear_with_hub(
     teeth: int,
     module_mm: float,
     face_width: float,
-    shaft_diameter: float,
+    helix_angle: float,
     hub_diameter: float,
     hub_height: float,
-    bore_diameter: float,
-    planet_count: int,
-    planet_axis_radius: float
+    bolt_circle: float,
+    num_bolts: int,
+    bolt_hole_diameter: float
 ) -> solid
 
 # === Fasteners (catalog-based with parametric threads) ===
@@ -719,8 +739,9 @@ clearance that leaves less than half of it draws a warning.
 ### Solid from 2D Operations
 
 ```python
-# Extrude a 2D region along Z axis
+# Extrude a 2D region along Z axis (or along an optional direction)
 extrude(profile: region2d, height: float) -> solid
+extrude(profile: region2d, height: float, direction: vector3d) -> solid
 
 # Revolve a 2D region around an axis
 revolve(profile: region2d, axis: vector3d, angle: float) -> solid
@@ -736,25 +757,25 @@ sweep_hollow(outer_profile: region2d, inner_profile: region2d, spine: path3d) ->
 
 # Adaptive sweep - profile rotates to track path tangent
 # Uses minimal-twist frame (default) to avoid unwanted rotation
-sweep_adaptive(profile: region2d, spine: path3d, threshold_deg: float) -> solid
+sweep_adaptive(profile: region2d, spine: path3d, threshold: float) -> solid  # degrees
 
 # Adaptive sweep with hollow profile
 sweep_adaptive_hollow(
     outer_profile: region2d,
-    inner_profile: region2d,
+    inner_profiles: region2d,
     spine: path3d,
-    threshold_deg: float
+    threshold: float
 ) -> solid
 
 # Frenet frame variants - profile follows natural curve curvature
 # Appropriate for paths like helices where you want natural twisting
-sweep_adaptive_frenet(profile: region2d, spine: path3d, threshold_deg: float) -> solid
+sweep_adaptive_frenet(profile: region2d, spine: path3d, threshold: float) -> solid
 
 sweep_adaptive_hollow_frenet(
     outer_profile: region2d,
-    inner_profile: region2d,
+    inner_profiles: region2d,
     spine: path3d,
-    threshold_deg: float
+    threshold: float
 ) -> solid
 
 # Loft between multiple profiles
@@ -765,25 +786,21 @@ loft(profiles: list<region2d>) -> solid
 
 ```python
 # Union (combine) solids
-union(a: solid, b: solid) -> solid
-union(solids: list<solid>) -> solid  # variadic
+union(a: solid, b: solid, ...) -> solid  # variadic; for a list, union_all
 
 # Difference (subtract b from a)
-difference(a: solid, b: solid) -> solid
-difference(a: solid, tools: list<solid>) -> solid  # variadic
+difference(a: solid, b: solid, ...) -> solid  # variadic; for a list, difference_all
 
 # Intersection (keep overlapping volume)
-intersection(a: solid, b: solid) -> solid
-intersection(solids: list<solid>) -> solid  # variadic
+intersection(a: solid, b: solid, ...) -> solid  # variadic; for a list, intersection_all
 
 # Compound - combine without merging (for multi-body assemblies).
 # Each child keeps its identity: its surfaces carry its material, and the
 # compound's metadata lists the children under compound.children, with the
 # range of surfaces each one contributed and its material, layer and tags.
-compound(a: solid, b: solid) -> solid
-compound(solids: list<solid>) -> solid  # variadic
+compound(a: solid, b: solid, ...) -> solid  # variadic
 
-# Aggregation operations (for lists) - cleaner syntax than variadic
+# Aggregation operations (for lists)
 union_all(solids: list<solid>) -> solid        # Union all solids in list
 difference_all(base: solid, tools: list<solid>) -> solid  # Subtract all tools from base
 intersection_all(solids: list<solid>) -> solid  # Intersect all solids in list
@@ -804,10 +821,12 @@ BREP-only.
 fillet(s: solid, radius: float) -> solid
 chamfer(s: solid, distance: float) -> solid
 
-# Select edges by orientation, length, and Z location
-select_vertical_edges(s: solid, tolerance: float) -> list<edge>
-select_horizontal_edges(s: solid, tolerance: float) -> list<edge>
-select_edges_by_direction(s: solid, direction: vector3d, tolerance: float) -> list<edge>
+# Select edges by orientation (angular tolerance in degrees)
+select_vertical_edges(s: solid, tolerance_deg: float) -> list<edge>
+select_horizontal_edges(s: solid, tolerance_deg: float) -> list<edge>
+select_edges_by_direction(s: solid, direction: vector3d, tolerance_deg: float) -> list<edge>
+
+# Select edges by length, and by Z location (position tolerance in model units)
 select_edges_by_length(s: solid, min_length: float, max_length: float) -> list<edge>
 select_edges_at_z(s: solid, z: float, tolerance: float) -> list<edge>
 select_edges_in_z_range(s: solid, z_min: float, z_max: float, tolerance: float) -> list<edge>
@@ -822,6 +841,17 @@ subtract_edges(a: list<edge>, b: list<edge>) -> list<edge>
 # Apply finishing to selected edges
 fillet_edges(s: solid, edges: list<edge>, radius: float) -> solid
 chamfer_edges(s: solid, edges: list<edge>, distance: float) -> solid
+```
+
+The selectors and `*_edges` finishers need pythonocc-core and a solid that
+carries BREP data; otherwise they stop with an error saying so. For example,
+rounding only the vertical edges of a block:
+
+```python
+command ROUNDED_BLOCK() -> solid:
+    block: solid = box(40.0, 20.0, 10.0)
+    vertical: list<edge> = select_vertical_edges(block, 1.0)
+    emit fillet_edges(block, vertical, 2.0)
 ```
 
 ### Field Primitives and Operations
@@ -915,8 +945,11 @@ face has to stay flat -- on the print bed, say.
 ```python
 # Transform solids directly (angles in degrees)
 translate(s: solid, x: float, y: float, z: float) -> solid
-rotate(s: solid, rx: float, ry: float, rz: float) -> solid  # Euler angles
-scale(s: solid, sx: float, sy: float, sz: float) -> solid
+rotate(s: solid, x: float, y: float, z: float) -> solid  # Euler angles
+scale(s: solid, x: float, y: float, z: float) -> solid
+# Mirror across a coordinate plane: yz, xz or xy, whichever has its normal
+# axis closest to plane_normal
+mirror(s: solid, plane_normal: vector3d) -> solid
 
 # Create transform matrices (for advanced use)
 translate_xform(v: vector) -> transform
@@ -924,14 +957,13 @@ rotate_xform(axis: vector3d, angle: float) -> transform
 rotate_2d(angle: float) -> transform
 scale_xform(factors: vector) -> transform
 scale_uniform(factor: float) -> transform
-mirror(plane_normal: vector3d) -> transform
 mirror_2d(axis: vector2d) -> transform
 mirror_y() -> transform  # Convenience: mirror across Y axis
 identity_transform() -> transform
 
 # Apply transform to geometry
 apply(t: transform, shape: solid) -> solid
-apply_surface(t: transform, surf: surface) -> surface
+apply_surface(t: transform, shape: surface) -> surface
 apply_point(t: transform, p: point) -> point
 apply_vector(t: transform, v: vector3d) -> vector3d
 ```
@@ -949,7 +981,7 @@ linear_pattern(shape, count: int, spacing: vector) -> list
 ```python
 # Text solids and engraving helpers. With --representation sdf, text_solid
 # builds its text as a field, placed as the mesh text is.
-text_solid(text: string, height: float, depth: float, spacing: float) -> solid
+text_solid(text: string, height: float, depth: float) -> solid
 engrave_text(
     target: solid,
     text: string,
@@ -968,8 +1000,8 @@ text_on_surface(
     up: point3d,
     max_width: float,
     depth: float,
-    margin: float,
-    font: string
+    margin: float = unset,   # optional
+    font: string = unset     # optional
 ) -> solid
 ```
 
@@ -1017,18 +1049,19 @@ distance(a: point, b: point, tolerance: float) -> float
 
 ```python
 # List operations
-len(lst: list<T>) -> int
+len(list: list<T>) -> int
 range(end: int) -> list<int>                       # [0, 1, ..., end-1]
 range(start: int, end: int) -> list<int>           # [start, ..., end-1]
 range(start: int, end: int, step: int) -> list<int>
 concat(list1: list<T>, list2: list<T>) -> list<T>
-append(lst: list<T>, item: T) -> list<T>           # a new list; lst is unchanged
-reverse(lst: list<T>) -> list<T>
-flatten(nested: list<list<T>>) -> list<T>
+append(list: list<T>, item: T) -> list<T>          # a new list; the argument is unchanged
+reverse(list: list<T>) -> list<T>
+flatten(list: list<list<T>>) -> list<T>
 ```
 
 An empty list literal takes the element type of the list it is assigned to,
-so a typed list can be seeded empty and filled in a loop:
+so a typed list can be seeded empty and filled in a loop (a fragment from a
+command body, with `LEG` another command and `n` a parameter):
 
 ```python
 parts: list<solid> = []
@@ -1061,60 +1094,23 @@ print(value, ...) -> bool  # variadic, returns true
 # gives each part and mate it adds a name of its own.
 str(value, ...) -> string  # variadic
 
-# Empty geometry constructors
+# Empty solid, e.g. to seed a union accumulator
 empty_solid() -> solid
-empty_region() -> region2d
 ```
 
-## Method Syntax
+## No Method Syntax
 
-Some types support method-style calls as an alternative to function calls:
-
-### Solid Methods
-
-```python
-# These are equivalent:
-result = translate(my_solid, 10.0, 0.0, 0.0)
-result = my_solid.translate(vector(10.0, 0.0, 0.0))
-
-# Available methods on solids:
-solid.union(other: solid) -> solid
-solid.difference(other: solid) -> solid
-solid.intersection(other: solid) -> solid
-solid.translate(v: vector) -> solid
-solid.rotate(axis: vector3d, angle: float) -> solid
-solid.scale(factors: vector) -> solid
-solid.apply(t: transform) -> solid
-```
-
-### Region2D Methods
-
-```python
-region.union(other: region2d) -> region2d
-region.difference(other: region2d) -> region2d
-region.intersection(other: region2d) -> region2d
-```
-
-### Transform Methods
-
-```python
-transform.compose(other: transform) -> transform
-transform.inverse() -> transform
-transform.translation() -> vector3d
-transform.is_rigid() -> bool
-```
-
-### Curve Methods
-
-```python
-curve.at(t: float) -> point
-curve.tangent_at(t: float) -> vector
-curve.normal_at(t: float) -> vector
-curve.curvature_at(t: float) -> float
-curve.length() -> float
-```
+yapCAD 1.2.0 has no method calls on values: `dsl check` rejects
+`my_solid.translate(...)`, `region.union(...)` and the like with an error
+saying methods are not supported. Use the function form instead --
+`translate(my_solid, 10.0, 0.0, 0.0)`, `union2d(a, b)`,
+`apply(t, my_solid)`. The dotted form `name.COMMAND(...)` is still how a
+command is called through an import namespace (see Cross-module imports).
 
 ## Statements
+
+Most snippets in this section are fragments of a command body; the complete
+programs are under Common Patterns below.
 
 ### Variable Declaration
 
@@ -1159,12 +1155,14 @@ are statically verifiable (guaranteed to terminate). Use `for i in range(max_ite
 with early return instead:
 
 ```python
-command FIND_ROOT(start: float) -> float:
-    x: float = start
+# Newton's method for the square root of `target`
+command FIND_ROOT(target: float = 2.0) -> float:
+    require target > 0.0
+    x: float = target
     for i in range(100):  # Maximum 100 iterations
-        if abs(f(x)) < 0.001:
+        if abs(x * x - target) < 0.000001:
             emit x  # Early return when condition met
-        x = improve(x)
+        x = x - (x * x - target) / (2.0 * x)
     emit x  # Return best result after max iterations
 ```
 
@@ -1183,7 +1181,8 @@ command make_branch(depth: int) -> solid:
 
 A recursive command can also be called for its effect -- growing an
 assembly, one `add_part` and one `add_named_mate` per call -- and may call
-itself more than once to branch:
+itself more than once to branch. (A fragment: `LINK` stands for a part
+command whose `@meta(assembly.datums=...)` declares `root` and `tip` datums.)
 
 ```python
 command grow(a: assembly, parent: string, name: string, n: int) -> assembly:
@@ -1300,7 +1299,8 @@ products: list<int> = [x + y + z for x in xs for y in ys for z in zs]
 Exceeding either limit raises a runtime error. For larger datasets, use explicit for loops
 with batch processing.
 
-**Example: Creating patterns with symmetric geometry**
+**Example: Creating patterns with symmetric geometry** (a fragment:
+`make_hole` stands for a helper command of your own)
 
 ```python
 # Generate holes at 3 sectors (0°, 120°, 240°) with multiple angles per sector
@@ -1334,8 +1334,9 @@ command MAKE_BRACKET(
     # Create hole cylinder (slightly longer for clean cut)
     hole: solid = cylinder(hole_radius, thickness + 1.0)
 
-    # Position hole at center of plate (adjust Z to cut through)
-    hole_pos: solid = translate(hole, 0.0, 0.0, -0.5)
+    # box() is centred on Z = 0 but cylinder() starts at Z = 0, so move the
+    # hole down by half its length to cut through both faces
+    hole_pos: solid = translate(hole, 0.0, 0.0, -(thickness + 1.0) / 2.0)
 
     # Subtract hole from plate
     result: solid = difference(plate, hole_pos)
@@ -1360,13 +1361,15 @@ command MAKE_ENCLOSURE(
 
     inner_w: float = width - 2.0 * wall_thickness
     inner_d: float = depth - 2.0 * wall_thickness
-    inner_h: float = height - wall_thickness
 
-    inner: solid = box(inner_w, inner_d, inner_h)
+    # Both boxes are centred on Z = 0. Raising a full-height cavity by the
+    # wall thickness leaves a floor that thick and opens the top cleanly.
+    inner: solid = box(inner_w, inner_d, height)
     inner_positioned: solid = translate(inner, 0.0, 0.0, wall_thickness)
 
-    shell: solid = difference(outer, inner_positioned)
-    emit shell
+    # (`shell` is a reserved type name, so it can't be a variable name)
+    hollow: solid = difference(outer, inner_positioned)
+    emit hollow
 ```
 
 ### Swept Path with Bends
@@ -1576,35 +1579,55 @@ command MAKE_BLOB(scale: float = 10.0) -> solid:
 1. **Int/Float compatibility**: `int` is assignable to `float` parameters
 2. **Point polymorphism**: `point2d` and `point3d` are subtypes of `point`
 3. **Vector polymorphism**: `vector2d` and `vector3d` are subtypes of `vector`
-4. **Explicit typing required**: All variables must have explicit type annotations
+4. **Annotations recommended**: an annotated declaration (`x: float = ...`) is
+   checked against its type; an unannotated assignment (`x = 3.0`) takes the
+   type of its value, or updates an existing variable of the same or an
+   enclosing scope, which must then accept the new value's type
 
 ## Error Messages
 
-The DSL provides detailed error messages with source locations:
+`dsl check` reports each problem with its line:
 
 ```
-error[E201]: Type mismatch: expected float, got string
-  --> design.dsl:5:12
-   |
- 5 |     x: float = "hello"
-   |            ^^^^^
+Type checking failed with 1 error(s):
+  Line 4: Cannot assign 'string' to variable of type 'float'
 ```
 
-Common error codes:
-- `E101`: Parser errors (syntax)
-- `E201`: Type errors
-- `E301`: Undefined variables/functions
-- `E302`: Duplicate definitions
+Common error codes (from `yapcad/dsl/errors.py` and `checker.py`):
+
+| Code | Meaning |
+|---|---|
+| `E001`–`E008` | Lexer errors: unexpected character, unterminated string or comment, bad escape or number literal |
+| `E101`–`E103` | Parser errors: unexpected token, unexpected end of file, invalid expression |
+| `E201` | Command already defined |
+| `E202` / `E203` | Duplicate parameter / default value of the wrong type |
+| `E205` | Function already defined |
+| `E210` / `E212` | Value of the wrong type assigned to a variable / target |
+| `E211` | Variable already defined in this scope |
+| `E220`, `E226`, `E227` | `require`, `if`, `elif` condition is not boolean |
+| `E230` | `emit` value does not match the command's return type |
+| `E240` | Undefined identifier |
+| `E250`–`E261` | Operator applied to operands of the wrong type |
+| `E270` | Unknown function |
+| `E271` | Too many arguments, or a required argument missing |
+| `E272` / `E274` | Argument of the wrong type (by name / by position) |
+| `E273` / `E275` | Unknown parameter name / argument given twice |
+| `E276` | Argument value outside the allowed set (e.g. `generation_type`) |
+| `E291` | Ambiguous imported command |
+| `E301` | `require` constraint failed (at run time) |
 
 ## Assembly Solving and Posing
 
 The DSL can retain emitted part solids, lift their annotated datums, solve a
-rooted assembly tree, pose revolute joints, and emit positioned geometry:
+rooted assembly tree, pose revolute joints, and emit positioned geometry.
+(A fragment from a command body: `base`, `rocker` and `right_rocker` are
+solids whose `@meta(assembly.datums=...)` declare the named datums.)
 
 ```python
 let mechanism: assembly = assembly("mechanism")
 add_part(mechanism, base, "base")
 add_part(mechanism, rocker, "rocker")
+add_part(mechanism, right_rocker, "right_rocker")
 add_named_mate(mechanism, "rocker_pivot", "revolute",
                "base", "pivot", "rocker", "root_axis")
 set_mate_limits(mechanism, "rocker_pivot", -0.785398, 0.785398)
@@ -1714,11 +1737,25 @@ source = open("design.dsl").read()
 result = compile_and_run(source, "MAKE_PART", {"width": 10.0, "height": 5.0})
 
 if result.success:
-    solid = result.emit_result.data  # The yapCAD solid
+    solid = result.geometry  # The yapCAD solid (same as result.emit_result.data)
     # Use the solid...
 else:
     print(f"Error: {result.error_message}")
 ```
+
+`compile_and_run(source, command_name, parameters, ...)` also takes:
+
+| Keyword | Meaning |
+|---|---|
+| `source_path` | Path of the source file; needed to resolve `use` imports |
+| `recursion_limit` | Command call depth limit (default 100) |
+| `representation` | `"mesh"` (default) or `"sdf"`, as `--representation` |
+| `sdf_cell_mm` | Cell size SDF primitives are meshed at, as `--sdf-cell` |
+| `sdf_simplify` | `False` keeps uniform meshes of finished SDF parts, as `--no-simplify` |
+| `sdf_mesh` | `False` defers meshing SDF results, as `--defer-mesh` |
+
+`package_from_dsl` takes the same `representation`, `sdf_cell_mm`,
+`sdf_simplify` and `source_path` keywords.
 
 ## Static Verifiability and Safety
 
@@ -1746,9 +1783,8 @@ to execute without manual review, unlike arbitrary Python code.
 ### Escape Hatches (Advanced Use)
 
 For complex operations that cannot be expressed in pure DSL, two escape hatches exist.
-These **bypass static verifiability** and require manual review:
-
-**@meta decorator** (on commands) and **@ui decorator** (on parameters) — see [Parameter Decorators](#parameter-decorators) above.
+These **bypass static verifiability** and require manual review. (The `@meta` and
+`@ui` decorators, by contrast, run no code; see [Parameter Decorators](#parameter-decorators).)
 
 **@native decorator** - Embed Python functions:
 ```python
@@ -1781,10 +1817,20 @@ that manual review is required for type safety.
 
 | Code | Meaning |
 |------|---------|
+| W201 | Unknown statement type |
+| W210 | Python block requires manual review |
+| W211 | Python expression requires manual review |
 | W212 | Native Python block requires manual review |
 | W213 | Native function requires manual review |
+| W220 | Unknown expression type |
+| W230 | `if` branches have different types |
+| W231 | `match` pattern may not match the subject's type |
+| W290 | A local command shadows an imported one of the same name |
 | W301 | Direct recursion detected (command calls itself) |
 | W302 | Mutual recursion detected (command call cycle) |
+| W310 | `@meta`: unknown namespace or root field |
+| W311 | `@meta`: unknown field in the `assembly` namespace |
+| W312 | `@meta`: unknown field in the `operation` namespace |
 
 ## See Also
 

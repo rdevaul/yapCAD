@@ -1,10 +1,10 @@
 Rendering fields: headless engineering images
 =============================================
 
-Agentic CAD work is gated by whether the tool can see what it built. Until
-now, getting a picture out of yapCAD meant meshing the part or generating
-BREP surfaces and handing the result to an external viewer. :mod:`yapcad.render`
-removes that step for SDF-authored geometry: it sphere-traces the field and
+Agentic CAD work is gated by whether the tool can see what it built.
+Without a renderer, getting a picture out of yapCAD means meshing the part
+or generating BREP surfaces and handing the result to an external viewer.
+:mod:`yapcad.render` removes that step for SDF-authored geometry: it sphere-traces the field and
 writes a PNG, with no window, no mesh and nothing required beyond numpy.
 Installing numba makes it about ten times faster on a large part; see
 `Field backends`_.
@@ -113,8 +113,9 @@ would suggest.
 
 .. code-block:: python
 
-   cut = render.section(part, axis="z", where=4.0)
-   cut.area_mm2          # the material the plane passes through
+   cut = render.section(part, axis="z", where=0.0)
+   cut.area_mm2          # the material the plane passes through (about
+                         # 1145 mm^2 for the plate above)
    cut.distance[y, x]    # signed millimetres at that pixel
 
 Scenes, parts and colour
@@ -273,8 +274,9 @@ The same backend meshes and simplifies fields, chosen separately by
 
 **Coverage.** The tape covers the primitives, booleans, blends, placements,
 offsets, shells, twists and lattices. It does not yet cover ``polygon``,
-``extrude``, ``apex_extrude``, threads, hex fasteners or gears; a part that
-uses one falls back to numpy under ``auto``, part by part.
+``extrude``, ``apex_extrude``, ``revolve``, ``repeat``, ``repeat_polar``,
+threads, hex fasteners or gears; a part that uses one falls back to numpy
+under ``auto``, part by part.
 :func:`yapcad.sdf.tape.unsupported_kinds` names what is in the way.
 
 **The first frame.** numba compiles the kernel the first time it is used on
