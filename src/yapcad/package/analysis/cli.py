@@ -9,7 +9,13 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from ..core import PackageManifest
-from .base import AnalysisPlan, AnalysisResult, get_backend, load_plan
+from .base import (
+    AnalysisPlan,
+    AnalysisResult,
+    get_backend,
+    load_plan,
+    result_document,
+)
 
 
 def _timestamp() -> str:
@@ -44,8 +50,10 @@ def _ensure_plan_entry(manifest: PackageManifest, plan: AnalysisPlan, plan_path:
 def analyze_package(package_path: Path | str, plan_path: Path | str, *, status: str = "pending") -> Path:
     """Record analysis metadata for ``plan_path`` inside ``package_path``.
 
-    This helper prepares the results directory, writes a ``summary.json``
-    placeholder, and updates the manifest ``validation.results`` block.
+    This helper prepares the results directory, runs the plan's backend if
+    one is registered, writes ``summary.json`` in the documented result
+    format (see :func:`~yapcad.package.analysis.base.result_document`), and
+    updates the manifest ``validation.results`` block.
     """
 
     manifest = PackageManifest.load(Path(package_path))
@@ -118,12 +126,13 @@ def analyze_package(package_path: Path | str, plan_path: Path | str, *, status: 
             exec_info["host"] = plan.execution.host
         summary_payload["execution"] = exec_info
 
-    with summary_path.open("w", encoding="utf-8") as fp:
-        json.dump(summary_payload, fp, indent=2)
-        fp.write("\n")
-
+    # The manifest entry carries the backend's full summary; the file holds
+    # the documented result format that validate_result_file checks.
     result.summary_path = summary_path
     result.summary = summary_payload
+    with summary_path.open("w", encoding="utf-8") as fp:
+        json.dump(result_document(result), fp, indent=2)
+        fp.write("\n")
 
     validation = manifest.data.setdefault("validation", {})
     results = validation.setdefault("results", [])

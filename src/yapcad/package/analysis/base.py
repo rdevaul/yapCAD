@@ -5,7 +5,9 @@ from __future__ import annotations
 import abc
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Type
+from typing import (
+    Any, Callable, Dict, Iterable, List, Optional, Sequence, Type,
+)
 
 
 @dataclass
@@ -88,6 +90,174 @@ class AnalysisResult:
         if self.summary:
             entry["summary"] = self.summary
         return entry
+
+
+# Comparison operators accepted in acceptance criteria.  ``==`` and ``~=``
+# compare within the criterion's ``tolerance`` (default 0).
+_COMPARISONS: Dict[str, Callable[[float, float, float], bool]] = {
+    "<=": lambda value, limit, tol: value <= limit,
+    "<": lambda value, limit, tol: value < limit,
+    ">=": lambda value, limit, tol: value >= limit,
+    ">": lambda value, limit, tol: value > limit,
+    "==": lambda value, limit, tol: abs(value - limit) <= tol,
+    "~=": lambda value, limit, tol: abs(value - limit) <= tol,
+}
+
+
+def _exact_name(key: str) -> Iterable[str]:
+    return (key,)
+
+
+def evaluate_acceptance(
+    metrics: Dict[str, Any],
+    acceptance: Dict[str, Any],
+    *,
+    candidates: Callable[[str], Iterable[str]] = _exact_name,
+) -> Dict[str, Any]:
+    """Evaluate ``acceptance`` criteria against ``metrics``.
+
+    ``candidates`` maps a criterion name to the metric names to try, in
+    order; by default only the exact name is tried.  A criterion that
+    cannot be evaluated -- no metric of that name was produced, it has no
+    ``limit``, or its ``comparison`` is unknown -- makes the status
+    ``error``: nothing was measured against it, so the plan must not pass.
+
+    Returns a mapping with ``status`` (``passed``, ``failed``, ``error``,
+    or ``pending`` when there are neither criteria nor metrics),
+    ``statusDetail``, ``acceptance_results`` (per criterion),
+    ``failed_criteria`` and ``unevaluated_criteria``.
+    """
+
+    results: Dict[str, Dict[str, Any]] = {}
+    failed: List[Dict[str, Any]] = []
+    unevaluated: List[Dict[str, Any]] = []
+    available = sorted(metrics)
+
+    for key, rule in (acceptance or {}).items():
+        rule = rule if isinstance(rule, dict) else {}
+        comparison = rule.get("comparison", "<=")
+        limit = rule.get("limit", rule.get("limit_mm"))
+        entry: Dict[str, Any] = {
+            "value": None,
+            "limit": limit,
+            "comparison": comparison,
+            "passed": None,
+        }
+        results[key] = entry
+
+        metric_name = next(
+            (name for name in candidates(key)
+             if metrics.get(name) is not None),
+            None,
+        )
+        reason = None
+        if metric_name is None:
+            reason = "backend produced no metric of this name"
+        else:
+            entry["value"] = metrics[metric_name]
+            if metric_name != key:
+                entry["metric"] = metric_name
+            if limit is None:
+                reason = "criterion has no 'limit'"
+            elif comparison not in _COMPARISONS:
+                reason = f"unknown comparison '{comparison}'"
+        if reason is None:
+            try:
+                value = float(entry["value"])
+                limit = float(limit)
+                tolerance = float(rule.get("tolerance", 0.0))
+            except (TypeError, ValueError):
+                reason = "metric value or limit is not a number"
+        if reason is not None:
+            entry["error"] = reason
+            unevaluated.append({
+                "criterion": key,
+                "reason": reason,
+                "available_metrics": available,
+            })
+            continue
+
+        entry["limit"] = limit
+        entry["passed"] = _COMPARISONS[comparison](value, limit, tolerance)
+        if not entry["passed"]:
+            failed.append({
+                "criterion": key,
+                "value": value,
+                "limit": limit,
+                "comparison": comparison,
+            })
+
+    if unevaluated:
+        status = "error"
+        names = ", ".join(
+            f"'{item['criterion']}' ({item['reason']})" for item in unevaluated
+        )
+        detail = f"Acceptance criteria could not be evaluated: {names}. "
+        detail += "Available metrics: "
+        detail += ", ".join(available) if available else "none"
+        if failed:
+            detail += ". Also violated: "
+            detail += ", ".join(f"'{item['criterion']}'" for item in failed)
+    elif failed:
+        status = "failed"
+        detail = "Acceptance criteria violated"
+    elif acceptance:
+        status = "passed"
+        detail = "Acceptance criteria satisfied"
+    elif metrics:
+        status = "passed"
+        detail = "No acceptance criteria; metrics recorded"
+    else:
+        status = "pending"
+        detail = "No acceptance criteria and no metrics"
+
+    return {
+        "status": status,
+        "statusDetail": detail,
+        "acceptance_results": results,
+        "failed_criteria": failed,
+        "unevaluated_criteria": unevaluated,
+    }
+
+
+def result_document(result: AnalysisResult) -> Dict[str, Any]:
+    """Return ``result`` in the documented result-file format.
+
+    This is the content of ``validation/results/<plan_id>/summary.json``
+    and is what :func:`yapcad.package.analysis.schema.validate_result`
+    checks.  Backend diagnostics (execution details, solver output, mesh
+    statistics) stay in ``result.summary``, which is recorded in the
+    manifest's ``validation.results`` entry; its ``statusDetail`` is
+    carried here as ``notes``.
+    """
+
+    summary = result.summary or {}
+    doc: Dict[str, Any] = {"plan_id": result.plan_id, "status": result.status}
+    timestamp = result.timestamp or summary.get("timestamp")
+    if timestamp:
+        doc["timestamp"] = timestamp
+    backend = result.backend or summary.get("backend")
+    if backend:
+        doc["backend"] = backend
+    metrics = result.metrics or summary.get("metrics")
+    if metrics:
+        doc["metrics"] = metrics
+    if summary.get("acceptance_results"):
+        doc["acceptance_results"] = summary["acceptance_results"]
+    if result.artifacts:
+        doc["artifacts"] = result.artifacts
+    errors = [
+        f"{item['criterion']}: {item['reason']}"
+        for item in summary.get("unevaluated_criteria", [])
+    ]
+    if summary.get("error"):
+        errors.append(str(summary["error"]))
+    if errors:
+        doc["errors"] = errors
+    notes = result.notes or summary.get("statusDetail") or summary.get("notes")
+    if notes:
+        doc["notes"] = notes
+    return doc
 
 
 class AnalysisAdapter(abc.ABC):
@@ -204,7 +374,9 @@ __all__ = [
     "AnalysisResult",
     "ExecutionConfig",
     "available_backends",
+    "evaluate_acceptance",
     "get_backend",
     "load_plan",
     "register_backend",
+    "result_document",
 ]

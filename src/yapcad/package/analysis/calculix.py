@@ -11,7 +11,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..core import PackageManifest
-from .base import AnalysisAdapter, AnalysisPlan, AnalysisResult, register_backend
+from .base import (
+    AnalysisAdapter,
+    AnalysisPlan,
+    AnalysisResult,
+    evaluate_acceptance,
+    register_backend,
+)
 
 
 def _now() -> str:
@@ -122,14 +128,14 @@ class CalculixAdapter(AnalysisAdapter):
             metrics["displacement.max"] = max_disp
             metrics["displacement.max_mm"] = max_disp
 
-        status = self._evaluate_acceptance(metrics, plan.acceptance)
+        outcome = self._evaluate_acceptance(metrics, plan.acceptance)
+        status = outcome["status"]
         summary["metrics"] = metrics
-        if status == "passed":
-            summary["statusDetail"] = "Acceptance criteria satisfied"
-        elif status == "failed":
-            summary["statusDetail"] = "Acceptance criteria violated"
-        else:
-            summary.setdefault("statusDetail", "Acceptance evaluation incomplete")
+        summary["statusDetail"] = outcome["statusDetail"]
+        summary["acceptance_results"] = outcome["acceptance_results"]
+        for key in ("failed_criteria", "unevaluated_criteria"):
+            if outcome[key]:
+                summary[key] = outcome[key]
 
         for suffix in (".dat", ".frd", ".sta", ".log"):
             candidate = workspace / f"{inp_basename}{suffix}"
@@ -279,34 +285,13 @@ class CalculixAdapter(AnalysisAdapter):
                     max_disp = uz_abs
         return max_disp
 
-    def _evaluate_acceptance(self, metrics: Dict[str, float], acceptance: Dict[str, Any]) -> str:
-        if not acceptance:
-            return "pending" if not metrics else "passed"
-
-        status = "passed"
-        for key, rule in acceptance.items():
-            metric_value = metrics.get(key)
-            if metric_value is None:
-                metric_value = metrics.get(f"{key}_mm")
-            if metric_value is None:
-                status = "pending"
-                continue
-            limit = rule.get("limit")
-            if limit is None and "limit_mm" in rule:
-                limit = rule["limit_mm"]
-            if limit is None:
-                continue
-            limit = float(limit)
-            comparison = rule.get("comparison", "<=")
-            if comparison == "<=" and not (metric_value <= limit):
-                return "failed"
-            if comparison == "<" and not (metric_value < limit):
-                return "failed"
-            if comparison == ">=" and not (metric_value >= limit):
-                return "failed"
-            if comparison == ">" and not (metric_value > limit):
-                return "failed"
-        return status
+    def _evaluate_acceptance(
+        self, metrics: Dict[str, float], acceptance: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        # A criterion may name a metric with or without its "_mm" suffix.
+        return evaluate_acceptance(
+            metrics, acceptance, candidates=lambda key: (key, f"{key}_mm")
+        )
 
 
 register_backend("calculix", CalculixAdapter)

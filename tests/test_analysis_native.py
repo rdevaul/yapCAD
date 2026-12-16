@@ -574,3 +574,168 @@ acceptance:
         assert result.metrics["centroid.x"] == pytest.approx(50.0, rel=0.1)
         assert result.metrics["centroid.y"] == pytest.approx(50.0, rel=0.1)
         assert result.metrics["centroid.z"] == pytest.approx(5.0, rel=0.1)
+
+
+def _write_bbox_plan(pkg_root: Path, plan_id: str, acceptance: str) -> Path:
+    plan_dir = pkg_root / "validation" / "plans"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    plan_path = plan_dir / f"{plan_id}.yaml"
+    plan_path.write_text(
+        f"""
+id: {plan_id}
+kind: geometric
+backend: yapcad
+check:
+  property: bbox
+  units: mm
+acceptance:
+{acceptance}
+""",
+        encoding="utf-8",
+    )
+    return plan_path
+
+
+class TestUnmatchedCriteria:
+    """A criterion naming a metric the backend did not produce can't pass."""
+
+    def test_unmatched_criterion_is_error(self, tmp_path: Path):
+        solid = _make_test_solid()
+        pkg_root, manifest = _create_test_package(tmp_path, solid)
+        # The backend emits bbox.x_mm and bbox.width, not bbox.x.
+        plan_path = _write_bbox_plan(
+            pkg_root, "bbox-typo", "  bbox.x:\n    limit: 1.0\n"
+        )
+
+        plan = load_plan(plan_path)
+        workspace = pkg_root / "validation" / "results" / plan.plan_id
+        result = YapCADNativeAdapter().run(manifest, plan, workspace)
+
+        assert result.status == "error"
+        detail = result.summary["statusDetail"]
+        assert "'bbox.x'" in detail
+        assert "bbox.x_mm" in detail and "bbox.width" in detail
+        (entry,) = result.summary["unevaluated_criteria"]
+        assert entry["criterion"] == "bbox.x"
+        assert "bbox.x_mm" in entry["available_metrics"]
+        assert result.summary["acceptance_results"]["bbox.x"]["passed"] is None
+
+    def test_unmatched_criterion_outranks_passing_ones(self, tmp_path: Path):
+        solid = _make_test_solid()
+        pkg_root, manifest = _create_test_package(tmp_path, solid)
+        plan_path = _write_bbox_plan(
+            pkg_root,
+            "bbox-mixed",
+            "  bbox.width:\n    limit: 150.0\n"
+            "  bbox.lenght:\n    limit: 150.0\n",
+        )
+
+        plan = load_plan(plan_path)
+        workspace = pkg_root / "validation" / "results" / plan.plan_id
+        result = YapCADNativeAdapter().run(manifest, plan, workspace)
+
+        assert result.status == "error"
+        assert "'bbox.lenght'" in result.summary["statusDetail"]
+        width = result.summary["acceptance_results"]["bbox.width"]
+        assert width["passed"] is True
+
+    @pytest.mark.parametrize(
+        "limit, expected", [(150.0, "passed"), (1.0, "failed")]
+    )
+    def test_matched_criterion_unchanged(self, tmp_path, limit, expected):
+        solid = _make_test_solid()
+        pkg_root, manifest = _create_test_package(tmp_path, solid)
+        plan_path = _write_bbox_plan(
+            pkg_root, f"bbox-{expected}", f"  bbox.x_mm:\n    limit: {limit}\n"
+        )
+
+        plan = load_plan(plan_path)
+        workspace = pkg_root / "validation" / "results" / plan.plan_id
+        result = YapCADNativeAdapter().run(manifest, plan, workspace)
+
+        assert result.status == expected
+        assert "unevaluated_criteria" not in result.summary
+
+    @pytest.mark.parametrize("backend", ["calculix", "fenics"])
+    def test_solver_backends_share_the_rule(self, backend):
+        adapter_cls = get_backend(backend)
+        if adapter_cls is None:
+            pytest.skip(f"{backend} backend not importable")
+        metrics = {"displacement.max_mm": 0.5}
+
+        def evaluate(key, limit):
+            return adapter_cls()._evaluate_acceptance(
+                metrics, {key: {"limit": limit}}
+            )
+
+        outcome = evaluate("stress.max", 1.0)
+        assert outcome["status"] == "error"
+        assert "displacement.max_mm" in outcome["statusDetail"]
+
+        # The existing "_mm" suffix lookup still matches.
+        assert evaluate("displacement.max", 1.0)["status"] == "passed"
+        assert evaluate("displacement.max", 0.1)["status"] == "failed"
+
+
+class TestAnalyzeResultFile:
+    """The file analyze_package writes is the documented result format."""
+
+    @pytest.mark.parametrize(
+        "acceptance, expected",
+        [
+            ("  bbox.x_mm:\n    limit: 150.0\n", "passed"),
+            ("  bbox.x_mm:\n    limit: 1.0\n", "failed"),
+            ("  bbox.x:\n    limit: 1.0\n", "error"),
+        ],
+    )
+    def test_written_file_validates(self, tmp_path, acceptance, expected):
+        from yapcad.package import PackageManifest
+        from yapcad.package.analysis import validate_result_file
+        from yapcad.package.analysis.cli import main
+
+        solid = _make_test_solid()
+        pkg_root, _ = _create_test_package(tmp_path, solid)
+        plan_id = f"cli-{expected}"
+        plan_path = _write_bbox_plan(pkg_root, plan_id, acceptance)
+
+        plan_arg = str(plan_path.relative_to(pkg_root))
+        assert main([str(pkg_root), "--plan", plan_arg]) == 0
+        result_path = (
+            pkg_root / "validation" / "results" / plan_id / "summary.json"
+        )
+
+        report = validate_result_file(result_path)
+        assert report.valid, report.errors
+        assert not report.warnings, report.warnings
+
+        doc = json.loads(result_path.read_text())
+        assert doc["plan_id"] == plan_id
+        assert doc["status"] == expected
+        criterion = acceptance.split(":")[0].strip()
+        assert set(doc["acceptance_results"]) == {criterion}
+        if expected == "error":
+            assert "bbox.x" in doc["notes"] and "bbox.x_mm" in doc["notes"]
+            assert doc["errors"]
+
+        results = PackageManifest.load(pkg_root).data["validation"]["results"]
+        entry = next(item for item in results if item["plan"] == plan_id)
+        assert entry["status"] == expected
+        assert entry["summary"]["statusDetail"] == doc["notes"]
+
+    def test_metadata_only_file_validates(self, tmp_path: Path):
+        from yapcad.package.analysis import validate_result_file
+        from yapcad.package.analysis.cli import analyze_package
+
+        solid = _make_test_solid()
+        pkg_root, _ = _create_test_package(tmp_path, solid)
+        plan_path = pkg_root / "validation" / "plans" / "remote.yaml"
+        plan_path.parent.mkdir(parents=True, exist_ok=True)
+        plan_path.write_text(
+            "id: remote\nkind: fea\nbackend: comsol\n", encoding="utf-8"
+        )
+
+        result_path = analyze_package(
+            pkg_root, plan_path.relative_to(pkg_root)
+        )
+        assert validate_result_file(result_path).valid
+        assert json.loads(result_path.read_text())["status"] == "pending"
