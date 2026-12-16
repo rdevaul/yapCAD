@@ -5,6 +5,13 @@ Changelog
 Unreleased
 ==========
 
+- A simplified field solid stays simplified through geometry JSON.  The
+  ``simplify`` record ``simplify_solid`` writes -- its method, tolerance
+  and backend -- was dropped on the way out, so a part reloaded from a
+  geometry document or package was simplified again, and its meshing
+  record did not say how the preview was made.  The schema (v0.3) gains
+  the ``simplify`` key.
+
 - Dual contouring collapses edges shorter than a thousandth of a cell
   (#143).  Two cells either side of a lattice plane could both clamp
   their vertices onto it a few micrometres apart, next to a crease just

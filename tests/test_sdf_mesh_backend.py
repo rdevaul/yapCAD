@@ -170,3 +170,27 @@ def test_the_backend_survives_a_geometry_document(setting):
 
     back = [g for g in geometry_from_json(doc) if g and g[0] == "solid"][0]
     assert record(back)["backend"] == "numba"
+
+
+def test_a_simplified_part_stays_simplified_through_a_geometry_document(
+        setting):
+    # The record that simplify_solid writes is what keeps a second call from
+    # simplifying again; geometry JSON used to drop it, so a reloaded part
+    # was simplified twice and its package's meshing record was incomplete.
+    from yapcad.io.geometry_json import geometry_from_json, geometry_to_json
+    simplified = sdf.simplify_solid(sdf.to_solid(PART, resolution=24))
+    doc = geometry_to_json([simplified])
+    entry = next(e for e in doc["entities"] if e["type"] == "solid")
+    assert entry["representations"]["mesh"]["simplify"] == \
+        record(simplified)["simplify"]
+
+    jsonschema = pytest.importorskip("jsonschema")
+    schema = json.loads((pathlib.Path(__file__).parent.parent / "docs"
+                         / "schemas"
+                         / "yapcad-geometry-json-v0.3.schema.json"
+                         ).read_text())
+    jsonschema.validate(json.loads(json.dumps(doc)), schema)
+
+    back = [g for g in geometry_from_json(doc) if g and g[0] == "solid"][0]
+    assert record(back)["simplify"] == record(simplified)["simplify"]
+    assert sdf.simplify_solid(back) is back
