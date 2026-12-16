@@ -216,14 +216,20 @@ Signatures are stored in the manifest:
   Signature cryptographically valid AND signer key is trusted.
   
 ``VALID_UNTRUSTED``
-  Signature cryptographically valid BUT signer key not in trust store.
-  The package hasn't been tampered with, but the signer is unknown.
-  
+  Signature cryptographically valid BUT signer key not trusted: not in the
+  trust store, or (SSH) in ``allowed_signers`` without permission to sign
+  ``ycpkg`` packages, or (GPG) expired. The manifest hasn't been changed
+  since it was signed, but nothing vouches for who signed it.
+
 ``INVALID``
-  Signature doesn't match manifest. Package may have been modified.
-  
+  Signature doesn't match manifest. Package may have been modified. A
+  signature is always checked against the manifest, so a modified package
+  is ``INVALID`` whether or not its signer is trusted.
+
 ``ERROR``
-  Verification failed (missing key, corrupted signature, etc.)
+  Verification could not be done: the GPG public key is not in the keyring,
+  the signature file is missing, or the tool is not installed. Nothing has
+  been shown valid.
 
 7.2 Trust Model
 ~~~~~~~~~~~~~~~
@@ -232,7 +238,12 @@ For GPG signatures:
   Key must be in GPG keyring with at least marginal trust.
   
 For SSH signatures:
-  Key must be in ``allowed_signers`` file (same format as git).
+  Key must be in ``allowed_signers`` file (same format as git), under a
+  principal allowed the ``ycpkg`` namespace. An entry restricted to
+  ``namespaces="git"`` -- as git commit signing commonly sets up -- does not
+  vouch for packages; use ``namespaces="git,ycpkg"``, or no restriction.
+  The signer reported is the principal from that file, not the ``signer``
+  the manifest names, which is outside what is signed.
 
 7.3 Verification Output
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -322,7 +333,9 @@ SSH signatures use the same format as Git commit signing:
 
 .. code-block:: bash
 
-   # Same allowed_signers file works for both
+   # Same allowed_signers file works for both, if its entries allow the
+   # ycpkg namespace:
+   #   you@example.com namespaces="git,ycpkg" ssh-ed25519 AAAA...
    git config --global gpg.ssh.allowedSignersFile ~/.ssh/allowed_signers
 
 10.2 GitHub Verification

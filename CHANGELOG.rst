@@ -22,6 +22,29 @@ Unreleased
   ``source.standard``, a supplier to ``source.vendor``,
   ``density_kg_m3`` to ``properties.density`` -- and any others are
   kept.  The solid in memory is not changed.
+  
+- A simplified field solid stays simplified through geometry JSON.  The
+  ``simplify`` record ``simplify_solid`` writes -- its method, tolerance
+  and backend -- was dropped on the way out, so a part reloaded from a
+  geometry document or package was simplified again, and its meshing
+  record did not say how the preview was made.  The schema (v0.3) gains
+  the ``simplify`` key.
+  
+- **Security: a signed package changed after signing no longer verifies.**
+  SSH verification returned ``VALID_UNTRUSTED`` without checking the
+  signature when no ``allowed_signers`` file was given, and turned most
+  failures into ``VALID_UNTRUSTED`` when one was, so a tampered package
+  was never ``INVALID``; with a git-style ``allowed_signers`` file, even an
+  intact package signed by a listed key came back untrusted.  The
+  signature is now always checked against the manifest (``ssh-keygen -Y
+  check-novalidate``), and trust is looked up by key (``find-principals``)
+  and checked as that principal, so an entry restricted to
+  ``namespaces="git"`` does not vouch for packages.  GPG verification
+  reads gpg's status lines instead of its messages; a signature whose key
+  is not in the keyring is now ``ERROR``, not ``VALID_UNTRUSTED``, since
+  nothing was checked, and a ``keyring`` passed to ``verify_package`` is
+  now actually used.  A trusted result reports the principal whose key
+  signed, not the signer the manifest claims.
 
 - Dual contouring collapses edges shorter than a thousandth of a cell
   (#143).  Two cells either side of a lattice plane could both clamp
