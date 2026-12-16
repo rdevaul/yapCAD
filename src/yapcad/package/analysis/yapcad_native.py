@@ -25,7 +25,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .base import AnalysisAdapter, AnalysisPlan, AnalysisResult, register_backend
+from .base import (
+    AnalysisAdapter,
+    AnalysisPlan,
+    AnalysisResult,
+    evaluate_acceptance,
+    register_backend,
+    result_document,
+)
 
 
 def _now() -> str:
@@ -104,14 +111,14 @@ class YapCADNativeAdapter(AnalysisAdapter):
                 raise ValueError(f"Unknown check property: {check_property}")
 
             # Evaluate acceptance criteria
-            status = self._evaluate_acceptance(metrics, plan.acceptance)
+            outcome = self._evaluate_acceptance(metrics, plan.acceptance)
+            status = outcome["status"]
             summary["metrics"] = metrics
-
-            if status == "passed":
-                summary["statusDetail"] = "Acceptance criteria satisfied"
-            elif status == "failed":
-                summary["statusDetail"] = "Acceptance criteria violated"
-                summary["failed_criteria"] = self._get_failed_criteria(metrics, plan.acceptance)
+            summary["statusDetail"] = outcome["statusDetail"]
+            summary["acceptance_results"] = outcome["acceptance_results"]
+            for key in ("failed_criteria", "unevaluated_criteria"):
+                if outcome[key]:
+                    summary[key] = outcome[key]
 
         except Exception as e:
             summary["statusDetail"] = f"Check failed: {str(e)}"
@@ -124,20 +131,9 @@ class YapCADNativeAdapter(AnalysisAdapter):
                 artifacts=artifacts,
             )
 
-        # Write summary to workspace
         summary_path = workspace / "summary.json"
-        with open(summary_path, "w") as f:
-            json.dump({
-                "plan_id": plan.plan_id,
-                "status": status,
-                "timestamp": summary["timestamp"],
-                "backend": "yapcad",
-                "metrics": metrics,
-                "acceptance_results": self._build_acceptance_results(metrics, plan.acceptance),
-            }, f, indent=2)
         artifacts.append({"kind": "summary", "path": "summary.json"})
-
-        return AnalysisResult(
+        result = AnalysisResult(
             plan_id=plan.plan_id,
             status=status,
             backend="yapcad",
@@ -145,7 +141,14 @@ class YapCADNativeAdapter(AnalysisAdapter):
             summary=summary,
             artifacts=artifacts,
             summary_path=summary_path,
+            timestamp=summary["timestamp"],
         )
+
+        # Write the result file to the workspace
+        with open(summary_path, "w") as f:
+            json.dump(result_document(result), f, indent=2)
+
+        return result
 
     def _load_geometry(self, manifest: Any, plan: AnalysisPlan) -> Any:
         """Load geometry from the package.
@@ -564,140 +567,24 @@ class YapCADNativeAdapter(AnalysisAdapter):
             "Clearance check requires entity lookup - not yet implemented"
         )
 
+    @staticmethod
+    def _metric_names(key: str) -> List[str]:
+        """Metric names tried for an acceptance criterion, in order."""
+        # Exact, dots as underscores ("bbox_x"), underscores as dots.
+        return [key, key.replace(".", "_"), key.replace("_", ".")]
+
     def _evaluate_acceptance(
         self, metrics: Dict[str, float], acceptance: Dict[str, Any]
-    ) -> str:
-        """Evaluate acceptance criteria against computed metrics."""
-        if not acceptance:
-            return "passed" if metrics else "pending"
+    ) -> Dict[str, Any]:
+        """Evaluate acceptance criteria against computed metrics.
 
-        for key, rule in acceptance.items():
-            # Try exact key match first
-            metric_value = metrics.get(key)
-
-            # Try alternate key formats
-            if metric_value is None:
-                # Try without dots (e.g., "bbox_x" for "bbox.x")
-                metric_value = metrics.get(key.replace(".", "_"))
-            if metric_value is None:
-                # Try with underscores as dots
-                metric_value = metrics.get(key.replace("_", "."))
-
-            if metric_value is None:
-                # Metric not found - can't evaluate
-                continue
-
-            limit = rule.get("limit")
-            if limit is None:
-                continue
-
-            limit = float(limit)
-            comparison = rule.get("comparison", "<=")
-            tolerance = rule.get("tolerance", 0.0)
-
-            if comparison == "<=":
-                if metric_value > limit:
-                    return "failed"
-            elif comparison == "<":
-                if metric_value >= limit:
-                    return "failed"
-            elif comparison == ">=":
-                if metric_value < limit:
-                    return "failed"
-            elif comparison == ">":
-                if metric_value <= limit:
-                    return "failed"
-            elif comparison == "==":
-                if abs(metric_value - limit) > tolerance:
-                    return "failed"
-            elif comparison == "~=":
-                # Approximate equality with tolerance
-                if abs(metric_value - limit) > tolerance:
-                    return "failed"
-
-        return "passed"
-
-    def _get_failed_criteria(
-        self, metrics: Dict[str, float], acceptance: Dict[str, Any]
-    ) -> List[Dict[str, Any]]:
-        """Get list of failed acceptance criteria."""
-        failed = []
-
-        for key, rule in acceptance.items():
-            metric_value = metrics.get(key)
-            if metric_value is None:
-                metric_value = metrics.get(key.replace(".", "_"))
-            if metric_value is None:
-                continue
-
-            limit = rule.get("limit")
-            if limit is None:
-                continue
-
-            limit = float(limit)
-            comparison = rule.get("comparison", "<=")
-
-            violated = False
-            if comparison == "<=" and metric_value > limit:
-                violated = True
-            elif comparison == "<" and metric_value >= limit:
-                violated = True
-            elif comparison == ">=" and metric_value < limit:
-                violated = True
-            elif comparison == ">" and metric_value <= limit:
-                violated = True
-
-            if violated:
-                failed.append({
-                    "criterion": key,
-                    "value": metric_value,
-                    "limit": limit,
-                    "comparison": comparison,
-                })
-
-        return failed
-
-    def _build_acceptance_results(
-        self, metrics: Dict[str, float], acceptance: Dict[str, Any]
-    ) -> Dict[str, Dict[str, Any]]:
-        """Build detailed acceptance results for each criterion."""
-        results = {}
-
-        for key, rule in acceptance.items():
-            metric_value = metrics.get(key)
-            if metric_value is None:
-                metric_value = metrics.get(key.replace(".", "_"))
-
-            limit = rule.get("limit")
-            comparison = rule.get("comparison", "<=")
-
-            result = {
-                "value": metric_value,
-                "limit": limit,
-                "comparison": comparison,
-                "passed": None,
-            }
-
-            if metric_value is not None and limit is not None:
-                limit = float(limit)
-                if comparison == "<=":
-                    result["passed"] = metric_value <= limit
-                elif comparison == "<":
-                    result["passed"] = metric_value < limit
-                elif comparison == ">=":
-                    result["passed"] = metric_value >= limit
-                elif comparison == ">":
-                    result["passed"] = metric_value > limit
-                elif comparison == "==":
-                    tolerance = rule.get("tolerance", 0.0)
-                    result["passed"] = abs(metric_value - limit) <= tolerance
-                elif comparison == "~=":
-                    tolerance = rule.get("tolerance", 0.0)
-                    result["passed"] = abs(metric_value - limit) <= tolerance
-
-            results[key] = result
-
-        return results
+        A criterion naming a metric this check did not produce makes the
+        status ``error``; see
+        :func:`~yapcad.package.analysis.base.evaluate_acceptance`.
+        """
+        return evaluate_acceptance(
+            metrics, acceptance, candidates=self._metric_names
+        )
 
 
 # Register the backend

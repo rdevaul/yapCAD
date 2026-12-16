@@ -30,7 +30,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .base import AnalysisAdapter, AnalysisPlan, AnalysisResult, register_backend
+from .base import (
+    AnalysisAdapter,
+    AnalysisPlan,
+    AnalysisResult,
+    evaluate_acceptance,
+    register_backend,
+)
 from .gmsh_mesher import GmshMesher, MeshHints, gmsh_available
 
 # FEniCSx imports with graceful fallback
@@ -198,14 +204,15 @@ class FenicsxAdapter(AnalysisAdapter):
                 artifacts.append({"kind": "xdmf", "path": "stress.xdmf", "description": "Von Mises stress field"})
 
             # 6. Evaluate acceptance criteria
-            status = self._evaluate_acceptance(metrics, plan.acceptance)
+            outcome = self._evaluate_acceptance(metrics, plan.acceptance)
+            status = outcome["status"]
             summary["metrics"] = metrics
             summary["mesh_stats"] = fea_results.get("mesh_stats", {})
-
-            if status == "passed":
-                summary["statusDetail"] = "Acceptance criteria satisfied"
-            elif status == "failed":
-                summary["statusDetail"] = "Acceptance criteria violated"
+            summary["statusDetail"] = outcome["statusDetail"]
+            summary["acceptance_results"] = outcome["acceptance_results"]
+            for key in ("failed_criteria", "unevaluated_criteria"):
+                if outcome[key]:
+                    summary[key] = outcome[key]
 
         except Exception as e:
             summary["statusDetail"] = f"Analysis failed: {str(e)}"
@@ -735,46 +742,20 @@ class FenicsxAdapter(AnalysisAdapter):
 
         return vm_func, max_stress
 
-    def _evaluate_acceptance(self, metrics: Dict[str, float], acceptance: Dict[str, Any]) -> str:
-        """Evaluate acceptance criteria."""
-        if not acceptance:
-            return "passed" if metrics else "pending"
+    def _evaluate_acceptance(
+        self, metrics: Dict[str, float], acceptance: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Evaluate acceptance criteria.
 
-        for key, rule in acceptance.items():
-            metric_value = metrics.get(key)
-
-            # Try alternate keys
-            if metric_value is None:
-                metric_value = metrics.get(f"{key}_mm")
-            if metric_value is None:
-                metric_value = metrics.get(key.replace(".", "_"))
-
-            if metric_value is None:
-                return "pending"
-
-            limit = rule.get("limit")
-            if limit is None:
-                limit = rule.get("limit_mm")
-                if limit is not None:
-                    # Convert to base units if needed
-                    pass
-
-            if limit is None:
-                continue
-
-            limit = float(limit)
-            comparison = rule.get("comparison", "<=")
-
-            if comparison == "<=" and metric_value > limit:
-                return "failed"
-            elif comparison == "<" and metric_value >= limit:
-                return "failed"
-            elif comparison == ">=" and metric_value < limit:
-                return "failed"
-            elif comparison == ">" and metric_value <= limit:
-                return "failed"
-
-        return "passed"
+        A criterion naming a metric the analysis did not produce makes the
+        status ``error``; see
+        :func:`~yapcad.package.analysis.base.evaluate_acceptance`.
+        """
+        return evaluate_acceptance(
+            metrics,
+            acceptance,
+            candidates=lambda key: (key, f"{key}_mm", key.replace(".", "_")),
+        )
 
 
 # Register the backend
