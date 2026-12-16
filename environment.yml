@@ -13,4 +13,4 @@ dependencies:
 
 # FEniCSx environment (separate due to complex dependencies)
 # Install via: conda create -n yapcad-fenics -c conda-forge fenics-dolfinx gmsh pythonocc-core
-# See docs/phase3_implementation_roadmap.md for setup instructions
+# See docs/historical/phase3_implementation_roadmap.md for setup instructions

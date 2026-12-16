@@ -21,8 +21,7 @@ Some of what the earlier notes list as missing has since landed:
 
 - **One vertex per surface component.** `dual_contour` already places a
   vertex per connected component of a cell's sign configuration (032da42),
-  the vertex-splitting half of Manifold Dual Contouring. `SDF-DESIGN.md`
-  §10.2 still says this is not implemented; that text predates the commit.
+  the vertex-splitting half of Manifold Dual Contouring.
 - **Refinement on failure.** `to_solid` halves the cell when it finds no
   surface or cannot close the mesh (dc11976), up to `MAX_RESOLUTION = 256`
   cells across.
@@ -30,9 +29,14 @@ Some of what the earlier notes list as missing has since landed:
   zero-thickness walls dropped and their seams zipped, quads split along the
   better diagonal, and zero-area triangles flipped away (#121, #122). Uniform
   meshes come out with no degenerate faces and no near-coincident vertices.
+  Since the menagerie (§8): collinear zero-area triangles are collapsed,
+  pinched vertices are split, exact zeros between material are settled as
+  inside, and edges shorter than a thousandth of a cell are collapsed
+  (#143).
 - **Speed.** Sampling is Lipschitz-pruned by chunk. The mesh backends are
-  numpy, numba and wgpu (`auto` picks); numba and wgpu run the compiled tape
-  of `yapcad/sdf/tape.py`. Measured on the engraved plate of
+  numpy and numba (`auto` picks); numba runs the compiled tape of
+  `yapcad/sdf/tape.py`. The wgpu tape is single precision and for previews
+  only; `mesh_backend` refuses it. Measured on the engraved plate of
   `tests/test_mesh_degeneracy.py` (70 x 20 x 4 mm, two rows of block text,
   numba, resolution 490, so a 0.143 mm cell): the padded lattice is
   494 x 145 x 32 = 2,292,160 cells, 180,708 of them active (7.9%), and the
@@ -53,7 +57,9 @@ What remains is structural: every emitted cell is the same size.
    that is lost while the rest of the part meshes fine. The design below
    does not change this: it finds what the uniform mesher at `cell_min`
    finds, at a lower triangle count, so `cell_min` can be set finer
-   than is affordable today. A local guard is separate work.
+   than is affordable today. A local guard is separate work. *Since
+   built:* `to_solid(thin=...)` (`yapcad.sdf.thin`) now detects such
+   features and can refine for them, but refinement is still global.
 3. **The simplifier is on the critical path.** Uniform meshes are 20 to 30
    times denser than they need to be, and simplifying them costs more than
    meshing them.
@@ -106,8 +112,8 @@ the surface at `cell_min`, then merge cells upward wherever the merge keeps
 the surface's topology and stays within tolerance (§7, decision 6). Every
 decision is made from finest-cell data, so the adaptive mesh never loses a
 feature the uniform mesher at `cell_min` would find. Features thinner than
-`cell_min` are lost exactly as they are today, and `to_solid`'s
-refine-on-failure loop still answers them.
+`cell_min` are lost exactly as they are by the uniform mesher, and
+`to_solid`'s refine-on-failure loop, or `thin="refine"`, answers them.
 
 **R1. Occupancy (stage A, built).** For a block of half-diagonal `r` around
 centre `c`, `|f(c)| > L * (r + h)`, with `L` the node's Lipschitz bound
@@ -274,7 +280,8 @@ It wins where a sample is expensive -- the many-cutter text fields that
 a dense lattice costs more than the samples saved. So it is opt-in
 (`dual_contour(..., sampling="octree")`, also accepted by `to_solid`), and
 it does not change memory: the lattice is still dense. Stage B removes the
-dense lattice, which is what makes both costs go away.
+dense lattice, which is what makes both costs go away. (Superseded by B2,
+below: `sampling="auto"` is now the default, and the band is sparse.)
 
 **B1. Merging and mixed-size meshing (built).** Merge upward with R3 and
 R4 (§3) and mesh by clustering (§4), still on the dense lattice.
@@ -283,7 +290,7 @@ byte-identical to `dual_contour` at `cell_min`, as in stage A; with
 `adaptive=False` the uniform mesher is byte-identical to before, on numpy
 and numba. `tests/test_sdf_adaptive.py` checks both, and the fixture below.
 
-Measured at the default tolerance (0.1 cell), numba, against the uniform
+Measured at the then-default tolerance (0.1 cell; 0.05 since stage C), numba, against the uniform
 mesh at the same finest cell simplified at its default (a twentieth of a
 cell). Deviation is `|f|` at triangle centroids and edge midpoints, in
 finest cells.
@@ -523,6 +530,12 @@ exposed.
 
    The same path leaves fin-gradient with a zero-area slit (4 boundary
    edges) where a fin meets the plate on a lattice plane.
+
+   *Status: fixed.* The pair's vertices are now inset first and then
+   stepped apart along the difference of their mass points. The
+   fin-gradient slit was a different cause, an exact zero on the shared
+   face read as outside; such a corner is now settled as inside
+   (`contour._settle_zeros`), and the fin meshes as one surface.
 2. **Pinched vertices are not detected.** These are two sheets meeting at
    a single vertex, with every edge used exactly twice, so
    `manifold_defects` and `issolidclosed` both pass them. They appear:
@@ -535,6 +548,11 @@ exposed.
    The menagerie counts them, from the fans of faces round each vertex,
    and draws them in red. `manifold_defects` should probably count them
    too.
+
+   *Status: fixed.* `manifold_defects` counts them (`"pinched"`), and dual
+   contouring splits them: each fan round a pinched vertex gets its own
+   vertex, moved a thousandth of a cell into its own material
+   (`contour._split_pinched`).
 3. **Zero-area triangles from splitting quads.** When three of a quad's
    four vertices are collinear, the split can produce a triangle with
    exactly zero area:
@@ -543,10 +561,19 @@ exposed.
    - thin-bridge: 32.
 
    Choosing the other diagonal would avoid it.
+
+   *Status: fixed,* though not by the other diagonal, which can duplicate
+   an existing edge: the middle vertex is merged into the nearer end of
+   the long edge, an edge collapse that keeps the mesh a manifold
+   (`contour._collapse_degenerate`). Sheets thinner than a cell can still
+   leave a few.
 4. **Islands.** A needle tip thinner than a cell meshes as a separate
    closed surface enclosing less than a cell cubed: 4 on each fused
    Sierpinski tetrahedron, 64 on the herringbone twist. These are counted
    apart from the topology.
+
+   *Status: open.* Islands are still counted apart; where one touches the
+   body at a point, the pinch is now split (finding 2).
 5. **The stage C chordal check dominates adaptive time on expensive
    fields.** On menger-3 at resolution 64, `_strayed_vertices` takes 32
    of the 40 s, because it samples every triangle on every unmerge round.
@@ -557,6 +584,9 @@ exposed.
    Checking only triangles whose leaves merged would skip the
    finest-level triangles, which are the uniform mesher's own. Caching
    sample values between rounds would save more.
+
+   *Status: open.* `_strayed_vertices` still samples every triangle on
+   every round.
 6. **Simplifying is the slowest stage** on large, curved, finely featured
    meshes: 406 s for the thin gyroid, 449 s for menger-3, against 12 s and
    80 s to mesh adaptively.

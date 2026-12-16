@@ -155,6 +155,42 @@ rejected.
 }
 ```
 
+The mesh record of an SDF-authoritative solid carries the parameters that
+made its preview, so that it can be regenerated exactly. Only what was
+specified is written; an absent key means the default.
+
+| Key | Type | Meaning |
+|-----|------|---------|
+| `generatedFrom` | `"sdf"` | The mesh is a preview regenerated from the field. |
+| `method` | string | `"dual-contouring"`, or `"deferred"` (below). |
+| `resolution` | integer ≥ 2 | Cells across the longest axis of the region, at the finest cell, refinement included. |
+| `padding` | number | Outward margin around the region, in model units. |
+| `bounds` | 6 numbers | Region meshed, `[x0, y0, z0, x1, y1, z1]`, when not the tree's own bounds. |
+| `backend` | `"numpy"` or `"numba"` | What evaluated the field. Absent means numpy, the reference; numba agrees with it to rounding, not bit for bit. |
+| `adaptive` | object | Present when cells were merged upward: `coarsest`, the cells across at the largest leaf (`resolution` divided by a power of two), and `tolerance`, a fraction of the finest cell. |
+| `simplify` | object | Present when `simplify_solid` reduced the mesh: `method` (`"field-qem"`), `tolerance` in model units, and `backend` when not numpy. `simplify_solid` leaves a solid that has it unchanged. |
+| `thin` | `"warn"` or `"refine"` | Deferred plans only: what to do about walls and gaps thinner than a cell when the solid is meshed. A finished mesh records the resolution it was made at instead. |
+
+**Deferred solids.** A solid built with deferred meshing (`to_solid(...,
+defer=True)` or `yapcad.sdf.deferring()`) has no triangles yet, and its
+mesh record is a *plan* rather than a description:
+`"method": "deferred"`, with `resolution` and any `adaptive`, `thin`,
+`padding` and `bounds` it will be meshed with. Readers restore it as a
+deferred solid, which `yapcad.sdf.realize` meshes by that plan; anything
+that needs triangles refuses it until then.
+
+```json5
+"mesh": {
+  "format": "indexed-triangle-set",
+  "role": "preview",
+  "generatedFrom": "sdf",
+  "method": "deferred",
+  "resolution": 24,
+  "adaptive": {"coarsest": 0.75, "tolerance": 0.05},
+  "thin": "refine"
+}
+```
+
 The node table is flat and keyed by content digest rather than nested, so a
 shared subtree is stored once and the DAG structure survives the round trip.
 Digests are truncated SHA-256 taken over each node's kind, parameters and

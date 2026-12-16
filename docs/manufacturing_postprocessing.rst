@@ -1,7 +1,9 @@
 Manufacturing Post-Processing Framework
 =======================================
 
-Design Document v0.2 - January 2026
+This is both a guide to the implemented module, ``yapcad.manufacturing``,
+and the design document for its later phases. Sections describing work
+that does not exist yet are marked **Proposed (not implemented)**.
 
 .. note::
 
@@ -10,11 +12,16 @@ Design Document v0.2 - January 2026
     The core beam segmentation functionality is implemented and working:
 
     - Swept element segmentation at specified cut points
-    - Interior connector specification generation
-    - STEP file export for individual segments
-    - Assembly manifest generation with mating relationships
+    - Automatic cut placement for a maximum segment length
+    - Interior and terminal connector generation
+    - Closed rings: segmentation, female connector holes, and cuts that
+      avoid them
+    - STEP file export for individual segments (in the example script)
+    - Assembly manifest generation with mating relationships (in the
+      example script)
 
-    See ``examples/globe_stand/segment_globe_stand.py`` for a working example.
+    See ``examples/globe_stand/segment_globe_stand.py`` for a working
+    example, and `Implemented API`_ for what can be imported today.
 
 Quick Start
 -----------
@@ -232,10 +239,12 @@ For each swept element, retain:
         semantic_type: "structural_beam" | "decorative" | "functional"
         material_hint: "PLA" | "PETG" | "ABS" | etc.
 
-**DSL Integration**
+**DSL Integration** -- *Proposed (not implemented)*
 
-The DSL ``emit`` statement should capture sweep provenance automatically when
-emitting results of sweep operations. Enhanced emit:
+Today provenance is built by hand as a ``SweptElementProvenance``, with the
+solid itself in ``metadata['solid']``. The DSL ``emit`` statement should
+capture sweep provenance automatically when emitting results of sweep
+operations. Enhanced emit:
 
 .. code-block:: python
 
@@ -250,8 +259,108 @@ emitting results of sweep operations. Enhanced emit:
     emit result  # Automatically tagged as swept_element
 
 
-API Design
-----------
+Implemented API
+---------------
+
+Everything below is exported from ``yapcad.manufacturing``. Spines are
+``path3d`` dicts; solids are yapCAD solids. Splitting requires
+pythonocc-core (``split_solid_at_plane`` raises ``RuntimeError`` without
+it), and the solids must carry BREP data.
+
+**Data structures** (``data.py``):
+
+* ``SweptElementProvenance(id, operation, outer_profile, spine,
+  inner_profile=None, wall_thickness=None, semantic_type="structural_beam",
+  metadata={})`` -- ``segment_swept_element`` needs the solid in
+  ``metadata['solid']``, and builds connectors only when
+  ``wall_thickness`` is set.
+* ``CutPoint(element_id, parameter, connector_length=None,
+  fit_clearance=0.2, union_connector_with="a")``
+* ``Segment(id, solid, parent_element_id, parameter_range,
+  has_connector_tab=False, connector_type="none", mates_with=[],
+  bounding_box=None)``
+* ``ConnectorSpec(id, parent_element_id, center_parameter, length,
+  fit_clearance=0.2, profile_type="box")``
+* ``SegmentationResult(segments, connectors=[], assembly_graph={},
+  build_volume_ok=True, warnings=[], assembly_instructions="")``, with
+  ``segment_count``.
+* ``FIT_CLEARANCE = {"press": 0.18, "slip": 0.3, "loose": 0.45}`` (mm per
+  side).
+
+**Segmentation** (``segmentation.py``):
+
+* ``compute_optimal_cuts(provenance, max_segment_length, *,
+  prefer_straight_cuts=True)`` returns a list of ``CutPoint``.
+* ``segment_swept_element(provenance, cut_points, *,
+  build_connectors=True, union_connectors=True)`` returns a
+  ``SegmentationResult``.
+* ``split_solid_at_plane(solid, plane_point, plane_normal)`` returns the
+  two halves.
+* ``extract_segment_between_planes(solid, p1, n1, p2, n2)``
+* ``build_connector_solids(provenance, connector_specs)`` returns
+  ``(spec, solid)`` pairs.
+
+**Connectors** (``connectors.py``):
+
+* ``create_interior_connector(outer_profile_width, outer_profile_height,
+  spine, center_parameter, *, wall_thickness, connector_length=None,
+  fit_clearance=0.18, corner_radius=0.0)``
+* ``create_terminal_connector(outer_profile_width, outer_profile_height,
+  spine, end, *, wall_thickness, ...)`` and
+  ``add_terminal_connectors_to_segment(segment_solid, provenance, *,
+  add_start=False, add_end=False, ...)`` -- tabs at a spine's ends.
+* ``compute_connector_spec(...)``, ``compute_connector_length(...)``
+  (``length_factor=3.0``, ``min_arc_degrees=15.0``),
+  ``compute_connector_profile_dimensions(...)``,
+  ``compute_inner_profile_dimensions(...)``,
+  ``offset_rectangular_profile(...)``, ``create_connector_region2d(...)``.
+
+**Paths** (``path_utils.py``): ``evaluate_path3d_at_t``,
+``compute_cut_plane``, ``extract_sub_path``, ``path_length``,
+``length_to_parameter``, ``parameter_to_length``.
+
+**Closed rings** (``rings.py``, and ``segment_closed_ring`` in
+``segmentation.py``). A single half-space cut does not isolate a piece of
+a ring, so rings are cut with two planes per segment:
+
+.. code-block:: python
+
+    import math
+    from yapcad.manufacturing import (
+        create_ring_solid, compute_arc_attachment_point,
+        add_female_holes_to_ring, compute_ring_cuts_avoiding_holes,
+        segment_closed_ring,
+    )
+
+    # A 150 mm radius ring of 10 x 10 mm box beam, 2 mm wall
+    ring, provenance = create_ring_solid(150.0, 10.0, 10.0, 2.0,
+                                         ring_id="base_ring")
+
+    # Female holes where three arcs land on it
+    hole_angles = [0.0, 120.0, 240.0]
+    points = [compute_arc_attachment_point(150.0, a) for a in hole_angles]
+    ring = add_female_holes_to_ring(ring, points, 10.0, 10.0, 2.0)
+
+    # Cuts at most 200 mm apart, kept away from the holes
+    cuts = compute_ring_cuts_avoiding_holes(2 * math.pi * 150.0, 200.0,
+                                            hole_angles)
+    segments = segment_closed_ring(ring, provenance.spine, cuts)
+
+The seam at ``t = 0`` always counts as a cut, so *n* cut parameters give
+*n* + 1 segments, in parameter order. Here that is four cuts and five
+segments. Also available: ``create_ring_spine``, ``create_ring_profile``,
+``create_female_hole_solid`` and ``trim_segment_against_ring`` (subtract
+the ring from an arc segment that runs into it).
+
+API Design -- *Proposed (not implemented)*
+------------------------------------------
+
+The functions in this section do not exist. ``segment_for_printing``,
+``identify_swept_elements``, ``compute_cut_points``,
+``validate_build_volume`` and ``generate_assembly_instructions`` cannot be
+imported. The signatures shown for ``segment_swept_element`` and
+``create_interior_connector`` are the original design, not the
+implemented ones above.
 
 Core Functions
 ^^^^^^^^^^^^^^
@@ -326,42 +435,18 @@ Core Functions
 Data Structures
 ^^^^^^^^^^^^^^^
 
-.. code-block:: python
-
-    @dataclass
-    class CutPoint:
-        """Specification for a segmentation cut."""
-        element_id: str           # ID of swept element to cut
-        parameter: float          # t in [0, 1] along spine
-        connector_length: float = None  # Override auto-computed length
-        fit_clearance: float = 0.2
-        union_connector_with: str = "a"  # "a", "b", or "none"
-
-    @dataclass
-    class Segment:
-        """A segment resulting from splitting."""
-        id: str
-        solid: Any  # yapCAD solid
-        parent_element_id: str
-        parameter_range: tuple[float, float]  # (t_start, t_end)
-        has_connector_tab: bool
-        mates_with: list[str]  # IDs of segments this connects to
-        bounding_box: tuple  # For build volume validation
-
-    @dataclass
-    class SegmentationResult:
-        """Complete result of segmentation operation."""
-        segments: list[Segment]
-        assembly_graph: dict  # segment_id -> list of mating segment_ids
-        build_volume_ok: bool
-        warnings: list[str]
-        assembly_instructions: str  # Human-readable
+The data structures are implemented (see `Implemented API`_), with a few
+more fields than the original design: ``Segment.connector_type``,
+``SegmentationResult.connectors``, and ``ConnectorSpec``.
 
 
-User Interaction Model
-----------------------
+User Interaction Model -- *Proposed (not implemented)*
+-------------------------------------------------------
 
-Three levels of automation:
+Three levels of automation are planned. Levels 1 and 2 depend on the
+proposed ``segment_for_printing``. Today the guided workflow is
+``compute_optimal_cuts`` or hand-built ``CutPoint`` lists passed to
+``segment_swept_element``.
 
 **Level 1: Fully Automatic**
 
@@ -409,8 +494,13 @@ A visual tool that:
 - Warns about problematic cuts (stress concentrations, tight curves)
 
 
-DSL Integration
----------------
+DSL and CLI Integration -- *Proposed (not implemented)*
+--------------------------------------------------------
+
+None of the builtins or command-line flags below exist yet. The DSL has
+``sweep_hollow(outer, inner, spine)``, but no ``segment_beam`` or
+``segment_for_build_volume``. ``python -m yapcad.dsl run`` has no
+``--segment-*`` options.
 
 New DSL Commands
 ^^^^^^^^^^^^^^^^
@@ -509,17 +599,23 @@ Phase 1: Core Segmentation (MVP) - **COMPLETE**
 - Interior connector solid generation ✅
 
 
-Phase 2: Automatic Cut Point Computation
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Phase 2: Build-Volume-Driven Cut Placement
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 **Goal:** Automatically determine optimal cut points for a target build volume.
+
+Phase 1 already places cuts for a maximum segment *length*
+(``compute_optimal_cuts``) and around ring holes
+(``compute_ring_cuts_avoiding_holes``), and ``segment_swept_element``
+fills in ``SegmentationResult.assembly_graph``. What remains is fitting
+segments to a *volume*.
 
 **Deliverables:**
 
 1. Build volume analysis
 2. Optimal cut point algorithm (minimize cuts while fitting volume)
 3. Cut point validation (avoid stress concentrations)
-4. Assembly graph generation
+4. Multi-element assembly graph generation
 
 **Scope:**
 

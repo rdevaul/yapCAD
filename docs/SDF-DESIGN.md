@@ -1,8 +1,10 @@
 # yapCAD SDF Support — Design Document
 
-**Status:** Phases 0–3 implemented; Phases 4–6 planned
+**Status:** Phases 0–3 implemented; Phase 4 in part (booleans between SDF
+solids, §10.4–10.7); Phases 5–6 planned. Adaptive output, deferred meshing
+and the thin-feature probe are built (§10.2, §10.9).
 **Author:** Rich DeVaul (with Claude)
-**Date:** 2026-09-26
+**Date:** 2026-09-26 (status updated 2026-12-15)
 
 ---
 
@@ -492,7 +494,7 @@ volume at the percent level. Topology is checked the same way: a torus comes
 out with Euler characteristic 0, and a box minus a sphere large enough to
 breach all six faces comes out at -8, the genus-5 cube frame it should be.
 
-**Adaptivity is in the work, not yet in the output.** The octree of §5.1 is
+**Adaptivity is in the work and, opt-in, in the output.** The octree of §5.1 is
 present as Lipschitz-pruned chunked sampling: a chunk whose centre satisfies
 `|f| > L * (circumradius + margin)` provably has no surface within `margin`,
 so with `margin` at least one cell diagonal no edge touching that chunk can
@@ -506,7 +508,9 @@ octree that samples only corners near the surface
 (`dual_contour(..., sampling="octree")`, held as a sparse band of
 bricks), is built, and so is stage B, adaptive output (`adaptive=True`):
 finest cells merged upward under Ju et al.'s topology test and a QEF error
-bound, and meshed by mapping the finest quads to their leaves. With
+bound, and meshed by mapping the finest quads to their leaves. Stage C
+makes the tolerance a bound on each triangle's `|f|`, as the simplifier
+measures it. Adaptive output is opt-in. With
 `sampling="auto"`, the default, lattices above 2^25 corners are sampled
 into the band, so memory follows the surface rather than the box. The tests assert that
 pruned, unpruned and octree-sampled meshing agree bit-for-bit, which is what
@@ -755,6 +759,9 @@ warning names the cell so that anyone who needs better can ask for better.
 And only a wholly empty or unclosed mesh is detected -- a mesh that came out
 fine except for one feature thinner than the cell is still silently wrong,
 which needs a minimum-feature-size analysis rather than a retry.
+*Since built:* `to_solid(thin="warn"|"refine")` (`yapcad.sdf.thin`, §10.9)
+detects walls and gaps thinner than a cell; the default, `"ignore"`, does
+not look.
 
 ### 10.5 Fillets and compounds
 
@@ -898,8 +905,8 @@ them, get the vertex they always had. One case remains: a cell whose single
 component crosses one face twice still doubles an edge. That needs local
 refinement and belongs with adaptive meshing.
 
-Not yet done: `sun_gear_with_hub` without OCC, and a DSL switch to author
-parts as fields.
+Not yet done: `sun_gear_with_hub` without OCC. (The DSL switch to author
+parts as fields, listed here at first, is built: §9.1.)
 
 ### 10.7 Simplifying against the field
 
@@ -947,7 +954,8 @@ it inherits the field's speed: about 6 s for the plate and 18 s for the nut,
 but minutes for the gear, whose polygon field is the slow part.
 Meshing adaptively in the first place — refining only where the field says
 so — would avoid building the uniform mesh at all, and is the larger
-follow-on.
+follow-on. *Since built:* `adaptive=True` (`sdf-adaptive-contouring.md`)
+avoids most of the uniform mesh, and its output is simplified too.
 
 **On by default for finished parts.** Comparisons of the nut, bolt, miter
 and herringbone gears, uniform against simplified at 0.01 mm, kept 2–5% of
@@ -1035,6 +1043,35 @@ same `sampled` re-distancing, with an octahedral structuring element in
 place of a spherical one. `sdf.chamfer_solid` re-meshes no coarser than its
 input, and the DSL's `chamfer` takes this path for any SDF-authored solid,
 with no OCC needed.
+
+### 10.9 Deferred meshing and the thin-feature probe (as built)
+
+**Deferred meshing.** `to_solid(node, defer=True)`, or any `to_solid`
+inside `with sdf.deferring():`, skips the meshing and returns a solid with
+no surfaces whose meshing record is a *plan*: `"method": "deferred"`, the
+`resolution` to mesh at (in cells across the longest axis, so it survives a
+transform), and `adaptive`, `thin`, `padding` and `bounds` where given.
+Transforms, datum mates, bounds, point containment and rendering work from
+the tree. `sdf.realize(solid)` meshes it in place by that plan, without
+simplifying unless asked; `sdf.realize_all(value)` does every deferred
+solid reachable from a design and simplifies as the eager path does.
+Anything that needs triangles -- `volumeof`, `issolidclosed`, the
+exporters, mesh booleans -- raises `DeferredMeshError` naming `realize`
+rather than answer from an empty surface list (`yapcad/sdf/deferred.py`,
+`require_mesh`). `brep=True` with deferral is refused.
+
+**The thin-feature probe** (`yapcad/sdf/thin.py`). Along a lattice edge
+whose ends have one sign, the field can reach the other sign only if
+`|f0| + |f1| < L * h`. Those quiet edges are bisected three levels deep,
+skipping any half the same bound clears; one where a probe finds the other
+sign hides material (both ends outside) or a gap (both inside). A hidden
+edge counts only when no walk of at most six lattice edges, through corners
+of its ends' sign, joins its two ends, so the sliver every sharp edge
+rounds off is not reported. `to_solid(thin="warn")` reports what is left;
+`thin="refine"` halves the whole lattice until nothing is, up to
+`refine_limit`, so refinement stays global. `dual_contour(...,
+diagnostics={})` reports the same without refining. A deferred plan
+records `thin` so that `realize` looks as the eager path would.
 
 ## 11. Open questions
 

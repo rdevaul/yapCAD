@@ -25,7 +25,7 @@ Key Features
 * **Zero hardcoded offsets**: All part positions derive from geometric constraints and datum features
 * **Pluggable geometry**: GeometryProvider protocol works with any STEP/STL source
 * **Interface volumes**: Explicit definitions for gear mesh, threads, and other designed overlaps
-* **Multi-method collision**: Automatic fallback from BREP → mesh → AABB based on available dependencies
+* **Multi-method collision**: Automatic fallback from BREP → mesh → AABB based on available dependencies (mesh and AABB both need trimesh)
 * **Production-ready**: Used for complex planetary gearbox assemblies with 50+ parts
 
 Installation
@@ -63,7 +63,11 @@ For visualization and REST API:
 
 .. note::
 
-   The system gracefully degrades when optional dependencies are unavailable. Without pythonocc, it falls back to mesh detection. Without trimesh, it uses AABB-only detection.
+   Without pythonocc-core, collision detection falls back to mesh detection,
+   which needs trimesh. The AABB check also needs trimesh: with neither OCC
+   nor trimesh installed, every pair is conservatively reported as colliding
+   (with the warning "AABB check unavailable, assuming collision"), so
+   install at least trimesh before relying on collision results.
 
 Core Concepts
 =============
@@ -213,6 +217,10 @@ The ``MateType`` enum defines standard constraint types based on industry CAD pr
 * ``GEAR``: Coupled rotation with ratio
 * ``RACK_PINION``: Couples rotation to translation
 * ``CAM``: Follower constrained to cam profile
+* ``SLOT``: Linear sliding constraint along a trajectory
+
+All of these can be declared, but ``Assembly.solve`` places parts only
+through ``RIGID`` and ``REVOLUTE`` mates (see `Assembly Solving`_).
 
 Creating Mates
 ~~~~~~~~~~~~~~
@@ -409,8 +417,8 @@ Transform Validation
        print("Transform issues:")
        for msg in validation.error_messages:
            print(f"  - {msg}")
-       print(f"Orthonormality error: {validation.position_error:.2e}")
-       print(f"Determinant error: {validation.orientation_error:.2e}")
+       print(f"Position error: {validation.position_error:.2e}")
+       print(f"Orientation error: {validation.orientation_error:.2e}")
 
 Kinematic Chains and Transforms
 --------------------------------
@@ -424,24 +432,28 @@ Transform Class
 
    from yapcad.kinematics import Transform
 
-   # Create transforms
+   # Create transforms (angles in degrees)
    T1 = Transform.from_translation(10, 20, 30)
-   R = Transform.from_axis_angle((0, 0, 1), 45)  # 45° about Z
-   T2 = Transform.from_rpy(0, 0, 45)  # Roll-pitch-yaw
+   R = Transform.from_axis_angle((0, 0, 1), 45)        # 45° about Z
+   T2 = Transform.from_position_rpy(0, 0, 0, 0, 0, 45)  # x, y, z, roll, pitch, yaw
 
    # Combine transforms
    combined = T1 @ R @ T2
 
    # Extract components
-   pos = combined.position()  # (x, y, z)
-   quat = combined.quaternion()  # (w, x, y, z)
-   rpy = combined.rpy()  # (roll, pitch, yaw) in degrees
+   pos = combined.translation         # (x, y, z)
+   rot = combined.rotation_matrix     # 3x3 numpy array
+   euler = combined.to_euler_xyz()    # (rx, ry, rz) in degrees
+   p = combined.transform_point((1, 0, 0))
 
    # Invert
    inv = combined.inverse()
 
-   # Convert to numpy
-   mat = combined.matrix()  # 4x4 numpy array
+   # The 4x4 numpy array (a property, not a method)
+   mat = combined.matrix
+
+Other constructors: ``Transform.identity()``, ``from_matrix``,
+``from_euler_xyz``, ``from_rotation_x`` / ``_y`` / ``_z`` and ``from_dict``.
 
 Joint Types
 ~~~~~~~~~~~
@@ -572,11 +584,13 @@ The detector automatically selects the best available method:
    * Works with STL files
    * Fast and reliable for most assemblies
 
-3. **AABB Detection** (always available):
+3. **AABB Detection** (requires trimesh):
 
    * Axis-aligned bounding box overlap
    * Fast pre-filter for non-colliding pairs
    * Least accurate but very fast
+   * Without trimesh the check cannot run, and every pair is reported as
+     colliding rather than silently passed
 
 Basic Usage
 -----------
@@ -603,7 +617,7 @@ Basic Usage
 
    if result.collides:
        print(f"COLLISION: {result.part_a} <-> {result.part_b}")
-       print(f"  Volume: {result.collision_volume} mm³")
+       print(f"  Volume: {result.intersection_volume} mm³")
        print(f"  Method: {result.method.value}")
        print(f"  Penetration: {result.penetration_depth} mm")
 
@@ -630,7 +644,7 @@ Assembly-Wide Detection
        print(f"Found {len(collisions)} collisions:")
        for result in collisions:
            print(f"  {result.part_a} <-> {result.part_b}")
-           print(f"    Volume: {result.collision_volume:.3f} mm³")
+           print(f"    Volume: {result.intersection_volume:.3f} mm³")
    else:
        print("No collisions detected!")
 
@@ -688,19 +702,20 @@ Planetary Gearbox Helper
 
    # Automatically create all interfaces for a planetary gearbox
    interfaces = create_planetary_gearbox_interfaces(
-       prefix="axis1",
-       sun_part="AXIS1_SUN_GEAR",
-       planet_parts=["AXIS1_PLANET_1", "AXIS1_PLANET_2", "AXIS1_PLANET_3"],
-       ring_part="AXIS1_RING_GEAR",
+       gearbox_name="AXIS1",
        module=0.75,
        sun_teeth=18,
        planet_teeth=12,
        ring_teeth=42,
-       face_width=10.0
+       face_width=10.0,
+       num_planets=3,          # default 3
+       pressure_angle=20.0,    # default 20
    )
+   registry.register_many(interfaces)
 
-   for interface in interfaces:
-       registry.register(interface)
+The part names are derived from ``gearbox_name``: here ``AXIS1_SUN_GEAR``,
+``AXIS1_RING_HOUSING`` and ``AXIS1_PLANET_GEAR_1`` to ``_3``, so name your
+parts to match.
 
 Thread Interface
 ~~~~~~~~~~~~~~~~
@@ -713,12 +728,12 @@ Thread Interface
    screw_thread = ThreadInterface(
        name="m3_screw_threads",
        part_name="M3_SCREW",
-       thread_type=ThreadType.METRIC,
-       nominal_diameter=3.0,      # M3
-       pitch=0.5,                 # 0.5mm pitch
-       thread_class=ThreadClass.MEDIUM,
-       engagement_length=10.0,    # 10mm threaded depth
-       is_external=True
+       thread_type=ThreadType.ISO_METRIC,   # also ISO_METRIC_FINE, UNC, UNF, ACME, CUSTOM
+       major_diameter=3.0,                  # M3
+       pitch=0.5,                           # 0.5mm pitch
+       thread_class=ThreadClass.ISO_6H_6g,  # also ISO_6G_6h, ISO_5H_4h
+       engagement_length=10.0,              # 10mm threaded depth
+       is_internal=False                    # external (screw) thread
    )
    registry.register(screw_thread)
 
@@ -726,12 +741,12 @@ Thread Interface
    nut_thread = ThreadInterface(
        name="m3_nut_threads",
        part_name="M3_NUT",
-       thread_type=ThreadType.METRIC,
-       nominal_diameter=3.0,
+       thread_type=ThreadType.ISO_METRIC,
+       major_diameter=3.0,
        pitch=0.5,
-       thread_class=ThreadClass.MEDIUM,
+       thread_class=ThreadClass.ISO_6H_6g,
        engagement_length=10.0,
-       is_external=False
+       is_internal=True
    )
    registry.register(nut_thread)
 
@@ -751,118 +766,159 @@ VTKViewer
    config = ViewerConfig(
        stl_dir="/path/to/stl/files",
        positions_file="/path/to/positions.json",
-       window_size=(1600, 1200),
-       background_color=(0.2, 0.2, 0.2)
+       window_size=(1600, 1000),             # the default
+       background_color=(0.12, 0.12, 0.15)   # the default
    )
 
    # Create viewer
    viewer = VTKViewer(config)
 
-   # Load parts from JSON
+   # Load parts from the positions file
    viewer.load_from_json()
 
-   # Start interactive window
+   # Start interactive window (blocks until closed);
+   # use viewer.start_offscreen() when running headless
    viewer.start()
+
+The positions file maps each part name to its STL (relative to
+``stl_dir``), a 4x4 transform and an optional colour::
+
+   {
+     "SERVO": {
+       "stl_file": "xh540_servo.stl",
+       "transform_matrix": [[1,0,0,0],[0,1,0,0],[0,0,1,28],[0,0,0,1]],
+       "color": [0.2, 0.2, 0.2]
+     }
+   }
+
+A part with no ``stl_file`` is looked up as ``<NAME>.stl`` or
+``<name>.stl`` in ``stl_dir``.
 
 Programmatic Control
 ~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-   # Load specific parts
-   viewer.load_parts({
-       "SERVO": "xh540_servo.stl",
-       "BRACKET": "bracket.stl",
-       "LINK1": "link1.stl"
-   })
+   # Load parts: (stl_file, part_name, colour_name) tuples, relative to stl_dir;
+   # transforms come from the positions file when it names the part
+   viewer.load_parts([
+       ("xh540_servo.stl", "SERVO", "dark"),
+       ("bracket.stl", "BRACKET", None),
+   ])
 
-   # Set part transforms
-   viewer.set_part_transform("SERVO", servo_transform)
-   viewer.set_part_transform("BRACKET", bracket_transform)
+   # Or add one part with an explicit 4x4 transform and RGB colour
+   viewer.add_part("LINK1", "/path/to/link1.stl", link1_transform, (0.8, 0.5, 0.2))
 
-   # Toggle X-ray mode (transparency)
-   viewer.set_xray_mode(True)
+   # Move parts
+   viewer.move_part("SERVO", 0.0, 0.0, 5.0)        # relative offset
+   viewer.move_part_to("BRACKET", 10.0, 0.0, 0.0)  # centre the part here
 
-   # Focus on specific parts
-   viewer.focus_parts(["SERVO", "BRACKET"])
+   # X-ray mode (transparency)
+   viewer.set_xray(True)          # or viewer.toggle_xray()
 
-   # Capture screenshot
+   # Highlight some parts (dims the rest), or frame one part
+   viewer.highlight_parts(["SERVO", "BRACKET"])
+   viewer.focus_part("SERVO")
+
+   # Capture screenshot (saved under config.screenshot_dir, stl_dir/renders by default)
    viewer.screenshot("assembly_view.png")
 
-   # Reload transforms from JSON
+   # Reload transforms from the positions file
    viewer.reload_positions()
 
 ViewerAPIServer
 ---------------
 
-The API server provides REST and WebSocket control for remote operation:
+The API server provides REST and WebSocket control for remote operation
+(needs ``flask``, ``flask-socketio`` and ``flask-cors``):
 
 .. code-block:: python
 
    from yapcad.viewer import ViewerAPIServer
 
-   # Create server (viewer runs in background thread)
-   server = ViewerAPIServer(viewer, host="0.0.0.0", port=5000)
+   server = ViewerAPIServer(viewer)   # optional: cors_origins=[...], async_mode="threading"
 
-   # Start server (blocks)
-   server.run()
+   # Start the server (blocks); the viewer runs in the background by default
+   server.run(host="127.0.0.1", port=5000)
 
 REST API Endpoints
 ~~~~~~~~~~~~~~~~~~
 
+The routes have no prefix. Request bodies are JSON:
+
 .. code-block:: bash
 
-   # Load parts
-   curl -X POST http://localhost:5000/api/load \
-        -H "Content-Type: application/json" \
-        -d '{"parts": {"SERVO": "servo.stl"}}'
+   # State
+   curl http://localhost:5000/status
+   curl http://localhost:5000/parts
+   curl http://localhost:5000/config
 
-   # Set transform
-   curl -X POST http://localhost:5000/api/transform/SERVO \
+   # Load parts: a positions file, or a list of [stl_file, part_name, colour]
+   curl -X POST http://localhost:5000/load \
         -H "Content-Type: application/json" \
-        -d '{"matrix": [[1,0,0,10],[0,1,0,20],[0,0,1,30],[0,0,0,1]]}'
+        -d '{"parts": [["servo.stl", "SERVO", "dark"]], "clear": true}'
 
-   # Toggle X-ray mode
-   curl -X POST http://localhost:5000/api/xray \
+   # Move a part (relative, or absolute with /moveto and x, y, z)
+   curl -X POST http://localhost:5000/move \
+        -H "Content-Type: application/json" \
+        -d '{"part": "SERVO", "dx": 10, "dy": 0, "dz": 0}'
+
+   # X-ray mode
+   curl -X POST http://localhost:5000/xray \
+        -H "Content-Type: application/json" \
         -d '{"enabled": true}'
 
-   # Capture screenshot
-   curl -X GET http://localhost:5000/api/screenshot/output.png
+   # Highlight and focus
+   curl -X POST http://localhost:5000/highlight \
+        -H "Content-Type: application/json" -d '{"parts": ["SERVO"]}'
+   curl -X POST http://localhost:5000/camera/focus \
+        -H "Content-Type: application/json" -d '{"part": "SERVO"}'
 
-   # Reload positions
-   curl -X POST http://localhost:5000/api/reload
+   # Screenshot: GET returns the PNG; POST saves it ({"filename", "directory"})
+   curl http://localhost:5000/screenshot -o view.png
+
+   # Reload positions, or clear the scene
+   curl -X POST http://localhost:5000/reload
+   curl -X POST http://localhost:5000/clear
+
+Camera control is under ``/camera`` (GET state), ``/camera/reset``,
+``/camera/set`` and ``/camera/orbit``. There is no endpoint that sets a
+part's full transform; write it to the positions file and ``/reload``.
 
 WebSocket Events
 ~~~~~~~~~~~~~~~~
 
-The server emits real-time events via WebSocket:
+Each event is emitted under its own name:
 
 .. code-block:: javascript
 
    const socket = io('http://localhost:5000');
 
-   socket.on('viewer_event', (data) => {
-       console.log('Event:', data.type);
-       console.log('Data:', data.data);
-   });
+   socket.on('part_loaded', (data) => console.log('loaded', data));
+   socket.on('xray_changed', (data) => console.log('xray', data));
 
-   // Events: 'parts_loaded', 'transform_updated',
-   //         'xray_toggled', 'screenshot_saved'
+   // Server-to-client: 'status', 'part_loaded', 'part_removed',
+   //   'parts_cleared', 'xray_changed', 'camera_changed',
+   //   'screenshot_saved', 'selection_changed', 'error'
+   // Client-to-server: 'command' ({"command": "xray", "params": {...}}),
+   //   'subscribe', 'unsubscribe'
 
 File-Based Command Interface
 -----------------------------
 
-For backward compatibility, the viewer supports file-based commands:
+For backward compatibility, a viewer whose ``ViewerConfig`` sets
+``command_file`` polls that file for one-line commands:
 
 .. code-block:: bash
 
-   # Command file: output/viewer_cmd.txt
-   echo "load full" > output/viewer_cmd.txt
-   echo "xray" > output/viewer_cmd.txt
+   echo "xray" > output/viewer_cmd.txt               # toggle x-ray
+   echo "reload" > output/viewer_cmd.txt             # reload positions
    echo "screenshot check.png" > output/viewer_cmd.txt
-   echo "reload" > output/viewer_cmd.txt
+   echo "focus servo" > output/viewer_cmd.txt        # names are upper-cased
+   echo "highlight servo bracket" > output/viewer_cmd.txt
 
-   # Viewer polls this file and executes commands
+The other commands are ``reset``, ``camera``, ``orbit``, ``move`` and
+``moveto``. There is no ``load`` command.
 
 Multi-Viewport Layout
 ---------------------
@@ -933,7 +989,7 @@ Typical Assembly Workflow
                                    joint=Joint("base", JointType.FIXED)))
       chain.add_part(KinematicPart("SERVO", parent="BRACKET",
                                    joint=Joint("servo_joint", JointType.FIXED,
-                                             base_transform=servo_transform)))
+                                             base_transform=Transform.from_matrix(servo_transform))))
 
 6. **Register Interface Volumes**
 
@@ -966,14 +1022,28 @@ Typical Assembly Workflow
 
 8. **Visualize**
 
+   .. warning::
+
+      ``KinematicChain.export_json`` does not yet write a file the viewer
+      can read. Its output nests the parts under ``"parts"`` and records
+      joint data rather than a ``transform_matrix`` per part, so
+      ``VTKViewer.load_from_json`` on it positions no parts. Until that is
+      fixed, write the viewer's positions file yourself from the world
+      transforms:
+
    .. code-block:: python
 
-      # Export transforms to JSON
-      chain.export_json("output/positions.json")
+      import json
 
-      # Start viewer
+      positions = {
+          name: {"transform_matrix": chain.get_world_transform(name).matrix.tolist()}
+          for name in ("BRACKET", "SERVO")
+      }
+      with open("output/positions.json", "w") as f:
+          json.dump(positions, f)
+
       config = ViewerConfig(
-          stl_dir="output/assembly",
+          stl_dir="output/assembly",           # BRACKET.stl, SERVO.stl
           positions_file="output/positions.json"
       )
       viewer = VTKViewer(config)
@@ -1058,19 +1128,20 @@ Complete examples can be found in the yapCAD repository. For a production assemb
 
 Key example files:
 
-* ``examples/assembly_demo.py`` - Basic assembly with mates
-* ``examples/kinematic_chain_demo.py`` - Robot arm with joints
-* ``examples/collision_detection_demo.py`` - Multi-part collision validation
-* ``examples/viewer_api_demo.py`` - Remote viewer control via REST API
+* ``examples/simple_assembly.py`` - A basic assembly
+* ``examples/assembly_constraint_demo.py`` - Assembly constraints and validation
 
 Contributing
 ============
 
 The assembly system is actively developed and welcomes contributions. Areas for enhancement:
 
-* Additional mate types (CAM, SLOT, etc.)
+* Solver support for mate types beyond ``RIGID`` and ``REVOLUTE`` (the
+  others, including ``CAM`` and ``SLOT``, can be declared but not solved)
+* A viewer-readable ``KinematicChain.export_json``
 * Motion simulation and dynamics
-* URDF/SDF export for robotics simulators
+* URDF/SDF export for robotics simulators (``Assembly.export_to_urdf`` is
+  a stub that raises ``NotImplementedError``)
 * Improved collision algorithms
 * Performance optimization for large assemblies
 

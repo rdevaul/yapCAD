@@ -83,8 +83,8 @@ material, provenance, and extension sections remain available.
        procurement:
          specification: 608-2RS, 8x22x7 mm
          manufacturer: null
-         manufacturerPartNumber: null
-         approvedAlternates: []
+         mpn: null
+         approved_alternates: []
 
    instances:
      - id: left-front-wheel
@@ -128,7 +128,9 @@ Every component has:
 
 Optional common fields are ``partNumber``, ``revision``, ``description``,
 ``material``, ``geometry``, ``manufacturing``, ``procurement``, ``pmi``, and
-``documents``.
+``documents``.  ``exports`` lists the IDs of manufacturing exports made from
+the component (see :doc:`ycpkg_manufacturing`).  ``documents`` is reserved:
+the DSL bridge does not populate it yet.
 
 ``make`` components SHOULD provide canonical geometry, material, revision, and
 manufacturing process.  ``buy`` components SHOULD provide a manufacturer part
@@ -192,11 +194,15 @@ the emitted part into its canonical component definition:
    )
 
 Recognised component fields are ``id``, ``name``, ``description``,
-``disposition``, ``part_number``, ``revision``, ``quantity``, and ``unit``.
-Recognised procurement fields are ``manufacturer``, ``mpn``, ``supplier``,
-``sku``, ``specification``, and ``approved_alternates``.  The manufacturing
-namespace continues to carry process, instructions, fixtures, and
-post-processing data.
+``disposition``, ``part_number``, ``revision``, ``quantity``, and ``unit``;
+they map to the manifest's ``id``, ``name``, ``description``,
+``disposition``, ``partNumber``, ``revision``, ``quantityPerInstance`` and
+``unit``.  The conventional procurement fields are ``manufacturer``, ``mpn``,
+``supplier``, ``sku``, ``specification``, and ``approved_alternates``.  The
+``procurement``, ``manufacturing`` and ``pmi`` sections are copied into the
+component verbatim: their keys are not validated or renamed, so use the
+spellings above.  The manufacturing namespace continues to carry process,
+instructions, fixtures, and post-processing data.
 
 
 8. PMI and GD&T Extension

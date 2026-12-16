@@ -2,8 +2,8 @@ yapCAD Metadata Namespace Specification
 =======================================
 
 
-**Version:** ``metadata-namespace-v1.0``
-**Status:** Stable – yapCAD 1.0  
+**Version:** ``metadata-namespace-v1.1``
+**Status:** Stable – v1.0 sections since yapCAD 1.0; ``assembly`` and ``operation`` added in v1.1  
 **Scope:** Metadata dictionaries attached to solids, surfaces, geometry collections, assemblies, and exported artefacts.
 
 
@@ -23,7 +23,7 @@ Every metadata dictionary MUST include:
      - description
    * - ``schema``
      - string
-     - Version identifier, e.g. ``metadata-namespace-v0.1``.
+     - Version identifier; ``yapcad.metadata`` writes ``metadata-namespace-v1.1``.
    * - ``entityId``
      - string
      - Stable UUID for the geometry entity (use ``ensure_*_id``).
@@ -43,6 +43,18 @@ Additional sections are nested dictionaries keyed by namespace names described b
 
 2. Material Namespace (`material`)
 ----------------------------------
+
+``material`` takes one of two forms:
+
+- a **string**: the id of an entry in the package's ``materials`` table
+  (:doc:`material_schema_spec`), e.g. ``"material": "aluminum_6061"``.  This
+  is what ``@meta(material="PETG")`` writes;
+- an **object** with the keys below, as written by
+  ``yapcad.metadata.set_material``.  When a package is built, the object is
+  registered in the ``materials`` table under a deterministic id and the
+  solid's metadata references that id.
+
+Object form:
 
 
 .. list-table::
@@ -185,7 +197,80 @@ Captures analysis intent, solver information, and result references for the enti
 
 
 
-6a. Magnet Namespace (`magnet`)
+6a. Assembly Namespace (``assembly``) — v1.1
+---------------------------------------------
+
+Describes how a part joins an assembly.  Helpers: ``set_assembly``,
+``add_bolt_pattern``, ``add_datum``, ``add_surface``, ``add_keepout``
+(``yapcad.metadata``); in the DSL, ``@meta(assembly.<field>=...)``.
+
+.. list-table::
+   :header-rows: 1
+
+   * - key
+     - type
+     - notes
+   * - ``joint_kind``
+     - string
+     - ``"axial"``, ``"radial"``, ``"mixed"`` or ``"none"``.
+   * - ``no_cut``
+     - boolean
+     - Flag recorded for downstream tools; yapCAD does not act on it.
+   * - ``bolt_patterns``
+     - object[]
+     - ``id``, ``ring`` (``"axial"``/``"radial"``), ``count`` and an optional
+       ``fastener`` (``designation``, ``thread``, ``head``).
+   * - ``datums``
+     - object[]
+     - ``id``, ``kind`` (``bolt_circle``, ``axis``, ``plane``, ``point``,
+       ``edge``) and placement; datums become assembly mate references.
+   * - ``surfaces``
+     - object[]
+     - ``id``, ``kind`` (``mating``, ``bearing``, ``sealing``, ``datum``,
+       ``wear``), optional ``finish``.
+   * - ``keepouts``
+     - object[]
+     - ``id``, ``kind`` (``volume``, ``axis``, ``ring``), optional ``shape``
+       and ``reason``.
+
+6b. Operation Namespace (``operation``) — v1.1
+----------------------------------------------
+
+Marks a part as a tool applied to other parts rather than a part itself
+(``set_operation``; ``@meta(operation.<field>=...)``): ``kind``
+(``"subtract"``, ``"intersect"``, ``"union"``), ``target_filter``,
+``priority``, ``through``, ``consume``, ``policy`` (``"strict"``, ``"warn"``,
+``"ignore"``), ``feature_id``, ``feature_kind`` and ``stage``.
+
+6c. Product Namespaces (``component``, ``procurement``, ``pmi``)
+----------------------------------------------------------------
+
+Set from the DSL (``@meta(component.id=..., procurement.mpn=...)``) and
+copied into the component definitions of a ``ycpkg-spec-v0.2`` package; see
+:doc:`ycpkg_product_definition`, section 7.  ``component`` takes ``id``,
+``name``, ``description``, ``disposition``, ``part_number``, ``revision``,
+``quantity`` and ``unit``; ``procurement`` and ``pmi`` are passed through
+unvalidated.
+
+6d. Generated Sections
+----------------------
+
+Some sections are written by yapCAD rather than authored:
+
+- ``compound.children``: on a solid made by the DSL ``compound``, one entry
+  per child with ``index``, ``surfaces`` (the ``[start, end)`` range of
+  surfaces it contributed), ``source_id`` and any of the child's ``name``,
+  ``material``, ``layer``, ``tags``, ``magnet``, ``manufacturing`` and
+  ``assembly``.
+- ``hex_cap_screw`` / ``hex_nut``: on catalog fasteners, the fastener's
+  parameters, including ``thread_fit`` (``tolerance_class``,
+  ``tolerance_position``, ``clearance``, ``major_diameter``,
+  ``minor_diameter``).
+
+The full ``@meta`` syntax, including the ``magnet`` section below, is in the
+:doc:`dsl_reference`.
+
+6e. Magnet Namespace (`magnet`)
 -------------------------------
 
 Marks a permanent magnet, so viewers can draw its magnetization and
@@ -243,4 +328,4 @@ assembly places it.
 
 - Define JSON Schema files for programmatic validation.
 - Add localisation support for human-readable strings (multiple languages).
-- Align metadata namespace with planned ``.ycpkg`` manifest structure.
+- Align metadata namespace with the ``.ycpkg`` manifest structure.

@@ -241,7 +241,7 @@ twentieth of the cell the part was meshed at:
     from yapcad.fasteners import metric_hex_nut
 
     uniform = metric_hex_nut("M8", representation="sdf", simplify=False)
-    light = sdf.simplify_solid(uniform)    # about 97,000 -> 3,500 triangles
+    light = sdf.simplify_solid(uniform)    # about 96,000 -> 5,300 triangles
     assert issolidclosed(light)
 
 The simplified mesh is closed, no less accurate than the uniform one, and
@@ -274,6 +274,100 @@ one made on another machine; ``to_solid(..., backend=...)`` and
 ``simplify_solid(..., backend=...)`` decide for one call. A part using a
 node kind the tape does not cover yet (extrusions, threads, gears) is
 meshed with numpy regardless.
+
+
+Adaptive meshing and thin features
+----------------------------------
+
+``to_solid(node, adaptive=True)`` meshes at the finest cell ``resolution``
+or ``cell_mm`` sets, then merges cells upward wherever the merge keeps the
+surface's topology and its triangles within ``tolerance`` of the field, so
+flat and gently curved regions get large triangles while small features
+keep the finest cell. ``levels`` (default 5) is how many times a cell may
+double, so the largest is ``2 ** levels`` finest cells across;
+``tolerance`` (default 0.05) is a fraction of the finest cell. The adaptive
+mesh finds everything the uniform mesh at that cell finds, and refinement
+works as before. Adaptive meshing is opt-in, and a finished adaptive part
+is still simplified by default, at a fraction of the cost, since its mesh
+is far smaller:
+
+.. code-block:: python
+
+    ball = sdf.sphere(5.0)
+    uniform = sdf.to_solid(ball, resolution=32)                 # 9,516 triangles
+    adaptive = sdf.to_solid(ball, resolution=32, adaptive=True)  # 2,124
+
+The meshing record keeps ``resolution`` and gains
+``"adaptive": {"coarsest": ..., "tolerance": ...}``, both in cells, so
+the mesh can be rebuilt exactly. ``sampling`` (``"auto"``, ``"chunks"`` or
+``"octree"``) chooses how the corner lattice is filled; every choice gives
+the same mesh, byte for byte, and ``"auto"``, the default, holds only the
+band around the surface for lattices of more than 2^25 corners.
+
+**Thin features.** A wall or gap thinner than a cell can fall between two
+lattice corners without changing either one's sign. The mesh still comes
+out closed and manifold, so the manifold check cannot see it, but it is the
+wrong shape: holes in a thin wall, a thin tube in pieces, two parts fused
+across a narrow clearance. ``thin=`` asks ``to_solid`` to look for them
+(:mod:`yapcad.sdf.thin`):
+
+* ``"ignore"``, the default, does not look.
+* ``"warn"`` looks and warns, saying where.
+* ``"refine"`` halves the cell and meshes again while any are found, up to
+  ``refine_limit`` cells across (default 256), and warns with the cell it
+  settled on; if some remain even there, it warns and keeps that mesh.
+
+The rounding dual contouring gives every sharp edge is not counted, so a
+part with no thin features does not refine. Looking costs a few field
+evaluations per lattice edge near the surface.
+
+.. code-block:: python
+
+    slotted = sdf.subtract(
+        sdf.box((20.0, 20.0, 10.0)),
+        sdf.translate(sdf.box((0.2, 30.0, 30.0)), (0.2, 0.0, 0.0)),
+    )
+    sdf.to_solid(slotted, resolution=24, thin="warn")
+    sdf.to_solid(slotted, resolution=24, thin="refine")   # meshes at 96
+
+.. code-block:: text
+
+    RuntimeWarning: to_solid: at cell 0.833 mm (resolution 24) the lattice
+    missed gaps thinner than a cell (on 253 lattice edges), between
+    (0.4167, -9.1667, -4.1667) and (0.4167, 9.1667, 4.1667). The mesh is
+    closed but is not the part's shape there: holes in a thin wall, or parts
+    fused across a narrow gap. To mesh them, pass thin='refine', or
+    cell_mm=0.417 or finer.
+
+    RuntimeWarning: to_solid: dual contouring missed gaps thinner than a cell
+    (on 253 lattice edges) at cell 0.833 mm (resolution 24), so it refined to
+    cell 0.208 mm (resolution 96), where the mesh came out closed with 44560
+    vertices. Pass cell_mm=0.208 to mesh it in one pass.
+
+``sdf.dual_contour(node, ..., diagnostics={})`` reports the same without
+refining: the dict gains ``"missed"``, whose ``walls`` and ``gaps`` count
+the lattice edges affected and whose ``points`` say where.
+
+**Checking a mesh.** ``sdf.manifold_defects(mesh)`` counts the ways a mesh
+fails to be a closed manifold, as a dict with the keys ``boundary`` and
+``nonmanifold`` (edges used once, or three or more times), ``coincident``
+(vertices at one position), ``degenerate`` (triangles with no meaningful
+normal) and ``pinched`` (two sheets of surface meeting at a single vertex).
+``to_solid`` runs it on every mesh and, when refinement cannot cure a
+defect, raises ``sdf.NonManifoldMeshError``, for example:
+
+.. code-block:: text
+
+    NonManifoldMeshError: dual contouring produced an unusable mesh at
+    resolution 48: 3 non-manifold edges, 0 boundary edges, 0 coincident
+    vertices, 0 degenerate triangles, 0 pinched vertices. The surface most
+    likely passes through one cell twice -- a wall or a gap thinner than a
+    cell. Raise the resolution, or pass check=False to accept the mesh
+    as-is. Tried at cell 0.5 mm (resolution 48), and refine=False.
+
+``check=False`` skips the check and returns the mesh as it is. It is
+better left on: ``volumeof``, the exporters and the collision system all
+assume closed geometry.
 
 
 Booleans
@@ -573,7 +667,9 @@ still answers as it always did.
 Caveats
 -------
 
-* Deferral is opt-in, and meshing remains the default.
+* Deferral is opt-in in Python, and meshing remains the default there.
+  The DSL command line defers by default for an SDF build written to STL
+  (``--no-defer-mesh`` turns that off).
 * ``brep=True`` and deferral ask for opposite things, and say so.
 * A deferred part is not simplified until it is realized;
   :func:`~yapcad.sdf.realize_all` simplifies as the eager path does, while
@@ -587,17 +683,19 @@ Limits
   field. Promoting meshes and BREPs to fields is planned.
 * **Fillets** of combined fields and of mesh-only solids are refused for
   now; both wait on sampled fields.
-* **Meshing is uniform.** A part with fine detail is meshed finely
-  everywhere, which simplification then undoes; adaptive meshing would
-  avoid building the large mesh at all. Refinement is uniform for the same
-  reason: a thin feature anywhere takes the whole part, or the whole
+* **Meshing is uniform by default.** A part with fine detail is meshed
+  finely everywhere, which simplification then undoes; ``adaptive=True``
+  merges cells where the surface allows instead. Refinement is still
+  uniform: a thin feature anywhere takes the whole part, or the whole
   compound, to a finer cell.
 * **Refinement finds a feature; it does not resolve it.** It stops at the
   first cell that meshes, which can still measure a thin remnant roughly.
   A dropped *part* of a mesh -- some other feature missed while the rest
-  came out fine -- is not detected at all; only a wholly empty or unclosed
-  mesh is.
+  came out fine -- is not detected unless asked for: ``thin="warn"``
+  reports walls and gaps thinner than a cell that the lattice passed over,
+  and ``thin="refine"`` meshes finer until none remain.
 * **Meshing intermediate results**: every boolean meshes its result, even
-  when the next step discards it.
+  when the next step discards it, unless meshing is deferred (see
+  `Building without meshing`_).
 
 :doc:`SDF-DESIGN` tracks each of these.

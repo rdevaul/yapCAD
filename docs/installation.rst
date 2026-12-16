@@ -19,6 +19,8 @@ Meshes, SDF parts, the DSL, STL export     ``pip install yapCAD``
 Fast, robust mesh booleans                 ``pip install 'yapCAD[manifold]'``
 Strict watertightness checks and repair    ``pip install 'yapCAD[meshcheck]'``
 The interactive pyglet viewer              ``pip install 'yapCAD[viewer]'``
+Faster field meshing and previews (numba)  ``pip install 'yapCAD[fast]'``
+GPU field previews (wgpu, experimental)    ``pip install 'yapCAD[gpu]'``
 BREP solids, fillets of BREPs, STEP        the conda environment below
 Development and tests                      ``pip install -e '.[tests]'`` from a checkout
 =========================================  =======================================================
@@ -106,9 +108,12 @@ Environment variables
                                    or ``wgpu`` (see :doc:`render_guide`)
 ``YAPCAD_SDF_THREADS``             threads a field evaluation is spread over; ``1`` turns it off
 ``YAPCAD_DSL_RECURSION_LIMIT``     depth limit for DSL command-to-command calls (default 100)
+``YAPCAD_DSL_MEMOIZE``             ``0`` stops the DSL answering a repeated command call from its cache
 ``YAPCAD_STEP_FORMAT``             ``faceted`` (default) or ``analytic``: STEP from ``yapcad.dsl run``
 ``YAPCAD_FASTENER_CLEARANCE``      extra radial thread clearance, in mm, for fasteners built without
                                    one given (default 0.1, for printing; set 0 for machined parts)
 ``YAPCAD_FASTENER_DATA``           extra fastener catalog directories, searched before the bundled data
 ``YAPCAD_ASSEMBLY_RESOLVER``       assembly mate resolver: ``basic``, ``staged`` or an entry point
+``YAPCAD_WHITEBOARD_ROOT``         a git working tree the viewer API server's whiteboard routes save to;
+                                   unset, those routes are disabled
 =================================  ======================================================================

@@ -16,10 +16,30 @@ default. Manufacturing STL is tessellated from the live OCC BREP, and strict
 STEP exports that BREP analytically. Both therefore run during package
 creation rather than from the portable display mesh stored in geometry JSON.
 
+A minimal assembly-aware design, saved as ``product.dsl``:
+
+.. code-block:: text
+
+   module printable_package
+
+   @meta(component.id="coupon", component.name="Coupon",
+         component.disposition="make", component.part_number="TEST-001",
+         component.revision="A", manufacturing.process="FDM")
+   command COUPON() -> solid:
+       emit box(10.0, 10.0, 4.0)
+
+   command BUILD_ASSEMBLY() -> solid:
+       let product: assembly = assembly("printable")
+       add_part(product, COUPON(), "coupon")
+       solve_assembly(product, "coupon")
+       emit assembly_compound(product)
+
+Package it and export the fabricated component:
+
 .. code-block:: bash
 
    conda run -n yapcad-brep python -m yapcad.dsl run \
-     examples/product.dsl BUILD_ASSEMBLY \
+     product.dsl BUILD_ASSEMBLY \
      --package build/product.ycpkg --name product --version 0.2.0 \
      --component-export stl --component-export step --force
 

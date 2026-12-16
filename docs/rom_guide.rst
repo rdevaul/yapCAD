@@ -259,16 +259,22 @@ Reading results
     sweep.skipped            # pairs that were not measured, and why
 
 ``events`` and ``near_misses`` are views over ``samples``, so thresholds
-can be reconsidered without sweeping again.  A trace reads as the motion
-does::
+can be reconsidered without sweeping again.  Every measurement is a
+:class:`~yapcad.rom.PairSample` whose ``describe()`` gives the one-line
+form, so a trace reads as the motion does::
 
-    elbow=0.0 deg  | arm - stop: +10.000 mm (+/- 0.000, bounds)
-    elbow=15.0 deg | arm - stop:  +8.195 mm (+/- 0.433, field)
-    elbow=30.0 deg | arm - stop:  +5.490 mm (+/- 0.433, field)
-    elbow=45.0 deg | arm - stop:  +2.071 mm (+/- 0.433, field)
-    elbow=60.0 deg | arm - stop:  -1.830 mm (+/- 0.433, field)
-    elbow=75.0 deg | arm - stop:  -4.981 mm (+/- 0.433, field)
-    elbow=90.0 deg | arm - stop:  -5.000 mm (+/- 0.433, field)
+    for sample in sweep.trace("arm", "stop"):
+        print(sample.describe())
+
+::
+
+    elbow=0.0 deg | arm - stop: at least +10.000 mm (+/- 0.000, bounds)
+    elbow=15.0 deg | arm - stop: +8.195 mm (+/- 0.433, field)
+    elbow=30.0 deg | arm - stop: +5.490 mm (+/- 0.433, field)
+    elbow=45.0 deg | arm - stop: +2.071 mm (+/- 0.433, field)
+    elbow=60.0 deg | arm - stop: -1.830 mm (+/- 0.433, field)
+    elbow=75.0 deg | arm - stop: -4.981 mm (+/- 0.433, field)
+    elbow=90.0 deg | arm - stop: -5.000 mm (+/- 0.433, field)
 
 :func:`~yapcad.rom.report.interference_summary` prints the long form: the
 model it swept, the settings it used, the worst configuration for every

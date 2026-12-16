@@ -110,46 +110,58 @@
     "path2d" "path3d" "profile2d" "region2d" "loop3d"
     ;; Surface/solid types
     "surface" "shell" "solid"
+    ;; Handle types
+    "edge" "assembly"
     ;; Generic types
     "list" "dict")
-  "yapCAD DSL type names.")
+  "yapCAD DSL type names (from yapcad.dsl.types).")
 
 (defconst yapcad-dsl-constants
   '("True" "False" "true" "false")
   "yapCAD DSL constants.")
 
 (defconst yapcad-dsl-builtins
-  '(;; Math functions
-    "sin" "cos" "tan" "asin" "acos" "atan" "atan2"
-    "sqrt" "pow" "exp" "log" "log10"
-    "abs" "floor" "ceil" "round" "min" "max"
-    "radians" "degrees" "pi"
-    ;; Utility functions
-    "range" "len" "print" "type"
-    ;; Geometry constructors
-    "point" "vector" "line" "arc" "circle" "ellipse"
-    "bezier" "catmullrom" "polygon" "rectangle"
-    ;; Solid primitives
-    "box" "sphere" "cylinder" "cone" "torus"
-    "prolate_spheroid" "oblate_spheroid"
-    "involute_gear"
-    ;; Fasteners
-    "metric_hex_bolt" "metric_hex_nut"
-    "unified_hex_bolt" "unified_hex_nut"
-    ;; 2D operations
-    "extrude" "revolve" "sweep" "sweep_hollow"
-    "sweep_adaptive" "sweep_adaptive_hollow"
-    "sweep_adaptive_frenet" "sweep_adaptive_frenet_hollow"
-    "loft" "loft_hollow"
-    ;; Boolean operations
-    "union" "difference" "intersection" "compound"
-    ;; Transforms
-    "translate" "rotate" "scale" "mirror"
-    "translate_xform" "rotate_xform" "scale_xform"
-    ;; Regions/paths
-    "region" "path2d" "path3d" "close" "closeC0" "closeC1"
-    ;; Query functions
-    "volume" "area" "centroid" "bbox")
+  ;; Every builtin the DSL interpreter can call, from the runtime registry
+  ;; (yapcad.dsl.runtime.builtins.get_builtin_registry()), sorted.
+  ;; Regenerate when builtins are added or removed.
+  '("abs" "acos" "add_joint_coupling" "add_mate" "add_named_mate" "add_part"
+    "all_true" "any_true" "append" "apply" "apply_point" "apply_surface"
+    "apply_vector" "arc" "area" "asin" "assembly" "assembly_compound"
+    "assembly_report" "atan" "atan2" "bezier" "box" "capsule" "catmullrom"
+    "ceil" "centroid" "chamfer" "chamfer_edges" "circle" "close_path"
+    "compound" "concat" "cone" "conic_tube" "cos" "curve_length" "cylinder"
+    "degrees" "difference" "difference2d" "difference2d_all"
+    "difference_all" "disk" "distance" "dodecahedron" "ellipse"
+    "emit_assembly" "empty_solid" "engrave_text" "exp" "extrude"
+    "extrude_field" "fillet" "fillet_edges" "fix_part" "flatten" "floor"
+    "gyroid_lattice" "helical_extrude" "herringbone_gear"
+    "identity_transform" "intersect_edges" "intersection" "intersection2d"
+    "intersection2d_all" "intersection_all" "involute_gear" "is_empty" "len"
+    "line" "linear_pattern" "loft" "log" "log10" "make_path2d" "make_path3d"
+    "max" "max_of" "metric_hex_bolt" "metric_hex_nut" "min" "min_of"
+    "mirror" "mirror_2d" "mirror_y" "miter_gear" "nurbs" "oblate_spheroid"
+    "offset_solid" "part_transform" "path3d_arc" "path3d_arc_auto"
+    "path3d_eval" "path3d_length" "path3d_line" "perimeter" "pi" "point"
+    "point2d" "polygon" "pow" "print" "product" "radial_pattern" "radians"
+    "range" "rectangle" "region_from_spline" "regular_polygon" "repeat_fill"
+    "repeat_polar" "repeat_solid" "reverse" "revolve" "revolve_field"
+    "rotate" "rotate_2d" "rotate_xform" "round" "sample_curve"
+    "sample_curve_n" "scale" "scale_uniform" "scale_xform"
+    "schwarz_p_lattice" "select_bottom_edges" "select_edges_at_z"
+    "select_edges_by_direction" "select_edges_by_length"
+    "select_edges_in_z_range" "select_horizontal_edges" "select_top_edges"
+    "select_vertical_edges" "set_joint_position" "set_mate_limits"
+    "shell_solid" "sin" "smooth_difference" "smooth_intersection"
+    "smooth_union" "solve_assembly" "sphere" "spherical_shell" "split_solid"
+    "sqrt" "str" "straight_bevel_gear" "subtract_edges" "sum"
+    "sun_gear_with_hub" "surface_area" "sweep" "sweep_adaptive"
+    "sweep_adaptive_frenet" "sweep_adaptive_hollow"
+    "sweep_adaptive_hollow_frenet" "sweep_hollow" "tan" "tau"
+    "text_on_surface" "text_solid" "text_solid_fitted" "text_width" "torus"
+    "translate" "translate_xform" "tube" "twist_solid" "unified_hex_bolt"
+    "unified_hex_nut" "union" "union2d" "union2d_all" "union_all"
+    "union_edges" "validate_assembly" "vector" "vector2d" "vertex_centroid"
+    "volume")
   "yapCAD DSL builtin functions.")
 
 (defvar yapcad-dsl-font-lock-keywords

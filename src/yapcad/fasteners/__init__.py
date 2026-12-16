@@ -25,7 +25,7 @@ Catalog Customization:
     Example:
         export YAPCAD_FASTENER_DATA="/path/to/my/fasteners"
 
-    See docs/fastener_catalog_schema.md for YAML format specification.
+    See docs/fasteners_guide.rst (Catalogs) for the YAML format.
 """
 
 from __future__ import annotations

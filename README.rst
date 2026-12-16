@@ -44,12 +44,23 @@ systems. Starting with the 0.5 release, the emphasis has shifted toward
 simulation, while retaining support for DXF generation and computational
 geometry experiments.
 
-software status (version 1.2.0, October 2026)
-------------------------------------------------------
+software status (version 1.2.0)
+--------------------------------
 
 **yapCAD** is in **active development** and already powers production design
-pipelines. New in 1.2.0 (see ``CHANGELOG.rst``, which has an *Upgrading*
-section: eight changes alter existing behaviour, one of them silently):
+pipelines. New in 1.2.0 (see ``CHANGELOG.rst`` for the changes to existing
+behaviour; some change geometry silently, notably every catalog fastener):
+
+* **Fasteners to the standards -- and every catalog fastener changes
+  shape.** Threads have the ISO 68-1 basic profile, at diameters from the
+  ISO 965 (metric) or ASME B1.1 (unified) tolerance class, and a fastener
+  is the same part as a mesh or as a field. Bolts and nuts also get a
+  radial ``clearance`` for the process that makes them, which **defaults
+  to 0.1 mm** (a tenth of the pitch on threads finer than 1 mm), suited to
+  printed parts. **Pass** ``clearance=0`` **for a part that will be
+  machined**, or set ``YAPCAD_FASTENER_CLEARANCE``.
+  ``yapcad.fasteners.thread_limits`` reports the diameters a thread is
+  made at. See ``docs/fasteners_guide.rst``.
 
 * **Signed distance fields**: ``yapcad.sdf`` authors solids as fields --
   exact booleans, fillets, smooth blends, offsets, shells and lattices that
@@ -65,8 +76,25 @@ section: eight changes alter existing behaviour, one of them silently):
   which compounds through a chain of booleans.
 * **Faster field meshing**: unions skip children that cannot change the
   result and simplification samples a whole round in one field evaluation,
-  bit-for-bit identical output. Meshing and simplifying an engraved plate
-  went from 674 s to 147 s.
+  bit-for-bit identical output; the compiled numba backend (``fast`` extra)
+  is used when installed. ``to_solid(adaptive=True)`` merges cells where
+  the surface allows, for far fewer triangles at the same finest detail.
+* **Deferred solids**: ``with sdf.deferring():`` or
+  ``compile_and_run(..., sdf_mesh=False)`` builds a design as fields
+  without meshing it; mates, sweeps and renders read the fields, and
+  ``sdf.realize()`` meshes a part when it is needed.
+* **Thin-feature checks**: ``to_solid(thin="warn")`` reports walls and gaps
+  thinner than a cell that the mesher would lose, and ``thin="refine"``
+  meshes finer until none is missed.
+* **Headless rendering**: ``yapcad.render`` sphere-traces fields straight to
+  PNG engineering views and sections, with no mesh and no GPU, also as
+  ``python -m yapcad.render``. See ``docs/render_guide.rst``.
+* **Range-of-motion sweeps**: ``yapcad.rom`` drives an assembly's joints
+  through their limits and measures clearances on the parts' fields. See
+  ``docs/rom_guide.rst``.
+* **Text as fields**: ``text3d.text_field()`` builds text as a signed
+  distance field, and ``engrave_text()`` engraves a field-authored part as
+  a field. See ``docs/text_guide.rst``.
 * **Geometry JSON v0.3**: carries SDF trees as an authoritative
   representation, and solid construction provenance.
 
@@ -85,7 +113,7 @@ Highlights from the 1.0 release cycle include:
 * **Adaptive Sweeps**: ``sweep_adaptive()`` with tangent-tracking profile orientation
   for complex path sweeps.
 * **3D Text**: ``text3d.py`` module with ``text_solid()`` for extruded text and
-  ``engrave_text()`` for cut-in text. Supports TrueType fonts (via freetype-py) with
+  ``engrave_text()`` for cut-in text (and, new in 1.2.0, ``text_field()``). Supports TrueType fonts (via freetype-py) with
   automatic system font detection (Arial, Helvetica) and built-in block font fallback.
 * **Fillets and Chamfers**: ``brep.py`` edge treatment operations via ``fillet_all_edges()``
   and ``chamfer_all_edges()`` for rounding or beveling edges on BREP solids.
@@ -106,11 +134,13 @@ Highlights from the 1.0 release cycle include:
 * **Validation schemas** for test definitions and solver integration.
 * **YAML-based fastener catalogs** with ISO metric and ASME unified thread specifications.
 * **Emacs major mode** for DSL syntax highlighting (``editors/yapcad-dsl-mode.el``).
-* About 1,950 regression tests covering geometry, fields, booleans, the DSL,
+* About 3,300 regression tests covering geometry, fields, booleans, the DSL,
   import/export, packaging, and validation.
 
-Upcoming work (tracked in ``docs/yapCADone.rst``) focuses on solver adapter
-hardening, provenance/security extensions, and migration tooling.
+Upcoming work is tracked in ``docs/yapCADone.rst``: STEP interchange and BREP
+modelling without conda, native mesh boolean performance, and provenance
+and security extensions (multi-signature approval, revocation, audit
+trails).
 
 If you are using **yapCAD** in interesting ways, feel free to let us know in the
 `yapCAD discussions <https://github.com/rdevaul/yapCAD/discussions>`__ forum
@@ -156,6 +186,8 @@ Optional extras::
    pip install "yapcad[manifold]"    # manifold3d: fast, robust mesh booleans
    pip install "yapcad[meshcheck]"   # trimesh + pymeshfix mesh repair
    pip install "yapcad[viewer]"      # pyglet: the interactive OpenGL viewer
+   pip install "yapcad[fast]"        # numba: compiled field meshing and previews
+   pip install "yapcad[gpu]"         # wgpu: experimental GPU previews
    pip install -e ".[tests]"         # from a checkout: pytest and friends
 
 ``manifold3d`` is worth installing if you do much boolean work: it becomes
@@ -295,6 +327,10 @@ Online **yapCAD** documentation is available at https://yapcad.readthedocs.io/en
 * ``docs/sdf_guide.rst`` - the signed distance field guide.
 * ``docs/render_guide.rst`` - headless engineering images from fields:
   ``yapcad.render`` and ``python -m yapcad.render``.
+* ``docs/fasteners_guide.rst`` - threaded fasteners: standards, tolerance
+  classes, clearance for printed and machined parts.
+* ``docs/text_guide.rst`` - 3D text: extruded, engraved and field-built.
+* ``docs/rom_guide.rst`` - range-of-motion sweeps with ``yapcad.rom``.
 * ``docs/dsl_reference.md`` - DSL language reference: syntax, types, builtins, and CLI usage.
 * ``docs/historical/dsl_spec.rst`` - the original DSL design specification.
 * ``docs/yapBREP.rst`` - OCC BREP implementation guide (installation, API, examples).
@@ -372,14 +408,12 @@ The repository includes a comprehensive pytest suite that exercises both core
 geometry primitives and visual rendering capabilities. First, set up the
 testing environment::
 
-   # Create and activate virtual environment
-   pyenv local 3.12  # or use python3.12 directly
-   python3 -m venv v_312
-   source v_312/bin/activate
+   # Create and activate a virtual environment (Python 3.11 or newer)
+   python -m venv .venv
+   source .venv/bin/activate
 
-   # Install dependencies
-   pip install -r requirements.txt
-   pip install pytest pytest-cov
+   # Install yapCAD in editable mode with the test dependencies
+   pip install -e ".[tests]"
 
 Non-Visual Tests (Automated/CI-friendly)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -390,11 +424,11 @@ validation, and STL exporter checks) without interactive displays::
    # Run all non-visual tests
    PYTHONPATH=./src pytest tests/ -m "not visual"
 
-   # With coverage reporting (default)
-   PYTHONPATH=./src pytest tests/ -m "not visual" --cov=src
+   # With coverage reporting
+   PYTHONPATH=./src pytest tests/ -m "not visual" --cov yapcad --cov-report term-missing
 
-   # Skip coverage for faster execution
-   PYTHONPATH=./src pytest tests/ -m "not visual" --override-ini addopts=
+   # Only the tests that do not need OCC
+   PYTHONPATH=./src pytest tests/ -m "not visual and not requires_occ"
 
 Visual Tests (Interactive)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -430,15 +464,21 @@ CAD operations in Python, supporting both 2D and 3D workflows:
 
 * AutoCAD DXF for 2D drawings (via `ezdxf <https://github.com/mozman/ezdxf>`__)
 * STL export for 3D printing and mesh workflows
-* STEP export for CAD interchange (requires OCC environment)
-* OpenGL visualization for interactive 2D/3D preview (via `pyglet <https://github.com/pyglet/pyglet>`__)
+* STEP export for CAD interchange: faceted (always available) or analytic
+  (requires the OCC environment)
+* OpenGL visualization for interactive 2D/3D preview (via `pyglet <https://github.com/pyglet/pyglet>`__,
+  the ``viewer`` extra)
+* Headless PNG engineering views of signed distance fields (``yapcad.render``)
 
 **Geometry Engine:**
 
 * Native 2D geometry: lines, arcs, ellipses, splines, NURBS curves
 * Parametric DSL for declarative geometry definition
 * Projective (homogeneous) coordinate representation enabling affine transforms
-* Boolean operations: native engine plus optional trimesh backends (Manifold/Blender)
+* Signed distance field solids: exact booleans, fillets, blends, offsets,
+  shells and lattices, meshed by dual contouring
+* Boolean operations: exact field booleans, OCC, manifold3d, or the native
+  mesh engine (see ``docs/representations.rst``)
 
 **BREP Modeling (with OCC):**
 
@@ -454,7 +494,7 @@ advanced computational geometry and GPU-accelerated systems. See
 **yapCAD** examples
 -------------------
 
-(for a more complete list, see the `examples folder <./examples/>`__)
+(for a more complete list, see the `examples folder <https://github.com/rdevaul/yapCAD/tree/main/examples>`__)
 
 It's pretty easy to make a DXF drawing or a 3D model with **yapCAD**. Here
 is a DXF example:
@@ -493,7 +533,8 @@ is a DXF example:
    dd.display()
 
 For a 3D example that generates a complete rocket assembly and exports
-STL and STEP::
+STL and STEP (run from the repository root, with ``PYTHONPATH=src:.`` so
+that ``examples`` is importable)::
 
    from pathlib import Path
    from examples.rocket_demo import build_rocket, export_stl
@@ -523,8 +564,8 @@ intersection of lines and arcs in a plane, we have you covered:
    l1 = line(a,b)
    l2 = line(c,d)
 
-   # define a semicircular arc centered at 2.5, 2,5 with a radius of 2.5
-   # extending from 90 degrees to 135 degrees
+   # define a semicircular arc centered at 2.5, 2.5 with a radius of 2.5
+   # extending from 90 degrees to 270 degrees
 
    arc1=arc(point(2.5,2.5),2.5,90.0,270.0)
 
@@ -540,7 +581,7 @@ intersection of lines and arcs in a plane, we have you covered:
 And of course **yapCAD** supports calculating intersections between any
 simple and compound, or compound and compound geometry object.
 
-There are lots more `examples <examples/README.rst>`__ available to
+There are lots more `examples <https://github.com/rdevaul/yapCAD/blob/main/examples/README.rst>`__ available to
 demonstrate the various computational geometry and rendering
 capabilities of **yapCAD**, including 3D geometry and OpenGL rendering.
 
@@ -626,7 +667,7 @@ don't need to see those coordinates.
    >>> a
    [0, -5, 0, 1.0]
    >>> print(vstr(a)) ## pretty printing, elide the z and w coordinates
-   >>> [0, -5]
+   [0, -5]
 
 pure geometry
 ~~~~~~~~~~~~~
@@ -703,17 +744,15 @@ operation can result in the creation of disjoint geometry in the form of
 two or more closed figures with positive area (see below), or closed
 figures with holes.
 
-See `Example 11 <./examples/example11.py>`__ for a relatively simple
-example of boolean operations, and `Example
-12 <./examples/example12.py>`__ for a more complex example.
+See `Example 11 <https://github.com/rdevaul/yapCAD/blob/main/examples/example11.py>`__
+for a relatively simple example of boolean operations, and `Example
+12 <https://github.com/rdevaul/yapCAD/blob/main/examples/example12.py>`__ for
+a more complex example.
 
 **yapCAD** employs the convention that closed figures with right-handed
 geometry (increasing the sampling parameter corresponds to points that
 trace a counter-clockwise path) represent "positive" area, and that
-closed figures with left-handed geometry represent holes. This
-distinction is currently not operational, but will be important for
-future development such as turning polygons into rendered surfaces and
-extruding these surfaces into 3D.
+closed figures with left-handed geometry represent holes.
 
 disjoint compound geometry
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -732,9 +771,10 @@ geometry, and then generate rendered previews or output with one or more
 ``Drawable`` instances.
 
 In **yapCAD**, geometry is rendered with instances of subclasses of
-``Drawable``, which at present include ``ezdxfDrawable``, a class for
+``Drawable``, which at present include ``ezdxfDraw``, a class for
 producing DXF renderings using the awesome ``ezdxf`` package, and
-``pygletDrawable``, a class for interactive 2D and 3D OpenGL rendering.
+``pygletDraw``, a class for interactive 2D and 3D OpenGL rendering (it
+needs the ``viewer`` extra).
 
 To setup a drawing environment, you create an instance of the
 ``Drawable`` base class corresponding to the rendering system you want
@@ -764,10 +804,9 @@ transforms <https://www.cs.utexas.edu/users/fussell/courses/cs384g-fall2011/lect
 to be represented as composable transformation matrices. The benefits of
 this conceptual complexity is an architectural elegance and generality.
 
-Support for affine transforms is at present rudimentary, but once a
-proper matrix transform stack is implemented it will allow for the
-seamless implementation and relatively easy use of a wide range of
-transformation and projection operations.
+``yapcad.xform`` provides the transformation matrices (``Matrix``,
+``Rotation``, ``Translation``, ``Scale``) that solids, surfaces and
+geometry are moved with.
 
 What does that buy you? It means that under the hood, **yapCAD** uses
 the same type of geometry engine that advanced CAD and GPU-based

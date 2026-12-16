@@ -50,7 +50,9 @@ Parts built as fields
 
 ``examples/sdf_parts_demo.py`` builds the parts a mechanism needs, the ways
 a yapCAD user would build them, and reports each part's triangle count
-before and after simplification and its mass in PETG.
+before and after simplification and its mass in PETG. The counts below
+are from the default ``--tolerance 0.01``; they move a little as the mesher
+changes.
 
 .. code-block:: bash
 
@@ -69,7 +71,7 @@ before and after simplification and its mass in PETG.
      - **yaprover-wheel.** The yapRover wheel, written in the DSL exactly as
        the rover's design writes it and built with
        ``representation="sdf"``. Its rounded rim is an exact field fillet,
-       so no OCC is needed. 466,032 triangles uniform, 37,416 simplified;
+       so no OCC is needed. 466,032 triangles uniform, 35,298 simplified;
        231 g in PETG.
    * - .. image:: images/sdf/gyroid-wheel.jpg
           :width: 260px
@@ -85,26 +87,26 @@ before and after simplification and its mass in PETG.
      - **m8-nut.** An ISO 4032 M8 nut from
        ``metric_hex_nut("M8", representation="sdf")``: a hexagonal prism less
        a helical thread field whose profile is the mesh fastener's own.
-       96,988 triangles uniform, 3,450 simplified.
+       95,768 triangles uniform, 3,986 simplified.
    * - .. image:: images/sdf/m8x30-bolt.jpg
           :width: 260px
           :alt: an M8x30 hex bolt
      - **m8x30-bolt.** An M8x30 hex bolt: external thread, shank, washer face
-       and head. 207,584 triangles uniform, 8,882 simplified.
+       and head. 145,088 triangles uniform, 8,830 simplified.
    * - .. image:: images/sdf/miter-gear.jpg
           :width: 260px
           :alt: a 24-tooth miter gear
      - **miter-gear.** The yapRover differential's 24-tooth, module 1.5
        straight bevel gear: the outer tooth section carried to the pitch
        apex, the same construction as the OCC generator, whose exact BREP it
-       replays to. 118,192 triangles uniform, 5,262 simplified.
+       replays to. 118,192 triangles uniform, 5,702 simplified.
    * - .. image:: images/sdf/herringbone-gear.jpg
           :width: 260px
           :alt: a 20-tooth herringbone gear
      - **herringbone-gear.** A 20-tooth involute gear twisted 25° each way
        from mid face. Its tooth tips' acute edges are why the mesher places a
-       vertex per surface component of a cell. 218,128 triangles uniform,
-       5,566 simplified.
+       vertex per surface component of a cell. 218,120 triangles uniform,
+       5,584 simplified.
 
 
 Field primitives and operators
