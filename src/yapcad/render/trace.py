@@ -28,7 +28,14 @@ import warnings
 
 import numpy as np
 
-from yapcad.sdf.evaluate import evaluate, normal, resolve_backend
+from yapcad.sdf.evaluate import (
+    AUTO_BACKEND,
+    WGPU_BACKEND,
+    evaluate,
+    normal,
+    resolve_backend,
+)
+from yapcad.sdf.tape import TapeUnsupported
 
 #: The backend a render evaluates fields with.  ``"auto"`` uses the compiled
 #: tape (:mod:`yapcad.sdf.tape`) when numba is installed and the part's tree
@@ -48,6 +55,32 @@ DEFAULT_CHUNK = 1 << 18
 #: Hit tolerance as a fraction of a pixel.  Below about a quarter of a pixel
 #: the extra iterations buy nothing a viewer can see.
 TOLERANCE_FRACTION = 0.45
+
+
+#: Node kinds the wgpu fallback has already warned about, so a scene with
+#: many gears says so once rather than once per gear.
+_FALLBACK_WARNED = set()
+
+
+def gpu_fallback(node, error, what="the field"):
+    """The backend to use for ``node`` after the wgpu backend raised
+    ``error`` (a :class:`~yapcad.sdf.tape.TapeUnsupported`).
+
+    The GPU runs the same tape as numba, so a kind with no tape emitter
+    falls back to whatever ``"auto"`` resolves to -- numba where the tape
+    can be built, numpy where it cannot.  Warns once per node kind, naming
+    the kind and the backend used instead.
+    """
+    fallback = resolve_backend(node, AUTO_BACKEND)
+    fresh = [k for k in error.kinds if k not in _FALLBACK_WARNED]
+    if fresh:
+        _FALLBACK_WARNED.update(fresh)
+        warnings.warn(
+            f"the wgpu backend has no tape emitter for node kind"
+            f"{'s' if len(fresh) > 1 else ''} {', '.join(fresh)}; "
+            f"evaluating {what} with the {fallback} backend instead",
+            RuntimeWarning, stacklevel=3)
+    return AUTO_BACKEND
 
 
 def slab(origins, dirs, bounds):
@@ -215,10 +248,17 @@ def render_part(node, camera, name="", group="", tol=None, max_steps=256,
         hi = np.where(np.isfinite(hi), hi, centre + reach)
     tolerance = TOLERANCE_FRACTION * camera.mm_per_px if tol is None \
         else float(tol)
-    if resolve_backend(node, backend) == "wgpu":
-        depth, normals, stats = march_gpu(
-            node, origins, dirs, (lo, hi), camera.far, tolerance,
-            max_steps=max_steps, epsilon=epsilon)
+    gpu = None
+    if resolve_backend(node, backend) == WGPU_BACKEND:
+        try:
+            gpu = march_gpu(node, origins, dirs, (lo, hi), camera.far,
+                            tolerance, max_steps=max_steps, epsilon=epsilon)
+        except TapeUnsupported as exc:
+            # One part the GPU cannot run should not cost the whole scene:
+            # trace this part on the CPU and carry on.
+            backend = gpu_fallback(node, exc, name or "the field")
+    if gpu is not None:
+        depth, normals, stats = gpu
     else:
         depth, stats = march(node, origins, dirs, (lo, hi), camera.far,
                              tolerance, max_steps=max_steps, backend=backend,
