@@ -294,6 +294,13 @@ Max (Metal) and an NVIDIA GB10 (Vulkan); that is two machines, so ``auto``
 does not pick it yet. ``tools/bench_field_backends.py`` times every backend
 a machine has, on the same frames.
 
+A part the tape cannot express -- a gear, say -- cannot run on the GPU
+either. Asked for ``wgpu``, a render traces that part with ``auto`` instead
+(``numba`` where the tape applies, else ``numpy``) and the rest of the scene
+on the GPU, with one ``RuntimeWarning`` per node kind naming the kind and
+the backend used. A section is one evaluation of the combined plane, so it
+falls back as a whole.
+
 Extending it: the backend seam
 ------------------------------
 

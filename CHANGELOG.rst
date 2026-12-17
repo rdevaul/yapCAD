@@ -63,6 +63,14 @@ Fixes
   against a published table.
   The catalog's 2B entry also no longer claims an allowance: internal
   unified threads have none.
+Rendering or sectioning with ``backend="wgpu"`` no longer fails outright
+when the scene holds a node kind the GPU tape cannot express, such as
+``spur_gear``. A single such part used to raise ``TapeUnsupported`` and
+stop the whole call, though the default backend handled the scene. Now the
+part that cannot run on the GPU is traced with ``auto`` (numba where the tape
+applies, numpy otherwise), the rest of the scene stays on the GPU, and a
+``RuntimeWarning`` names each unsupported node kind once along with the
+backend used instead. A section falls back as a whole.
 
 Version 1.2.0 (2026-12-16)
 ==========================
