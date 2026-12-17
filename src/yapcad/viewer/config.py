@@ -57,6 +57,9 @@ class ViewerConfig:
                 ...
             }
 
+        A file written by ``KinematicChain.export_json`` is also accepted;
+        see :mod:`yapcad.viewer.positions`.
+
     command_file : str or Path, optional
         Path to file-based command interface for backward compatibility.
         Commands are read from this file and executed.

@@ -51,7 +51,6 @@ Requires VTK >= 9.0::
     pip install vtk
 """
 
-import json
 import math
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
@@ -59,6 +58,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 import vtk
 
 from .config import ViewerConfig
+from .positions import load_positions
 from .events import (
     PartLoadedEvent,
     PartRemovedEvent,
@@ -203,8 +203,7 @@ class VTKViewer:
     def _load_positions_file(self):
         """Load positions from the configured JSON file."""
         if self.config.positions_path and self.config.positions_path.exists():
-            with open(self.config.positions_path) as f:
-                self.positions = json.load(f)
+            self.positions = load_positions(self.config.positions_path)
 
     def _get_next_color(self) -> RGB:
         """
@@ -515,11 +514,17 @@ class VTKViewer:
         self._reset_cameras()
         return loaded
 
-    def load_from_json(self, positions_file: Optional[Union[str, Path]] = None) -> int:
+    def load_from_json(
+        self,
+        positions_file: Optional[Union[str, Path]] = None,
+        stl_files: Optional[Dict[str, Union[str, Path]]] = None,
+        stl_dir: Optional[Union[str, Path]] = None,
+    ) -> int:
         """
         Load all parts defined in a positions JSON file.
 
-        The JSON file should have the format::
+        Two formats are accepted. The viewer's flat format maps each part
+        name to its transform::
 
             {
                 "PART_NAME": {
@@ -530,20 +535,37 @@ class VTKViewer:
                 ...
             }
 
+        The file written by ``KinematicChain.export_json`` is also read:
+        each entry under its ``"parts"`` mapping is placed by its
+        ``world_transform``. That file names no STL files, so pass
+        ``stl_files`` or keep the STLs in the STL directory as
+        ``<PART>.stl`` (or ``<part>.stl``).
+
         Parameters
         ----------
         positions_file : str or Path, optional
             Path to positions JSON file. Uses config.positions_file if not provided.
+        stl_files : dict, optional
+            Mapping of part name to STL path, overriding any ``stl_file``
+            in the document. Relative paths are resolved against the STL
+            directory.
+        stl_dir : str or Path, optional
+            Directory for relative STL paths and the ``<PART>.stl`` lookup.
+            Uses config.stl_dir if not provided.
 
         Returns
         -------
         int
-            Number of parts successfully loaded.
+            Number of parts successfully loaded. Parts whose STL cannot be
+            found are skipped.
 
         Raises
         ------
         FileNotFoundError
             If positions file doesn't exist.
+        ValueError
+            If no positions file is given, or a chain file lacks world
+            transforms.
         """
         if positions_file:
             path = Path(positions_file)
@@ -555,8 +577,9 @@ class VTKViewer:
         if not path.exists():
             raise FileNotFoundError(f"Positions file not found: {path}")
 
-        with open(path) as f:
-            self.positions = json.load(f)
+        self.positions = load_positions(path, stl_files)
+        base_dir = (Path(stl_dir) if stl_dir is not None
+                    else self.config.stl_path)
 
         self.clear_parts()
         loaded = 0
@@ -564,12 +587,12 @@ class VTKViewer:
         for part_name, part_data in self.positions.items():
             # Get STL path
             if "stl_file" in part_data:
-                stl_path = self.config.stl_path / part_data["stl_file"]
+                stl_path = base_dir / part_data["stl_file"]
             else:
                 # Try to find STL by part name
                 possible_paths = [
-                    self.config.stl_path / f"{part_name}.stl",
-                    self.config.stl_path / f"{part_name.lower()}.stl",
+                    base_dir / f"{part_name}.stl",
+                    base_dir / f"{part_name.lower()}.stl",
                 ]
                 stl_path = None
                 for p in possible_paths:

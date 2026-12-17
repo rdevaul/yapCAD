@@ -2,6 +2,23 @@
 Changelog
 =========
 
+Unreleased
+==========
+
+The VTK viewer now reads the file ``KinematicChain.export_json`` writes.
+``VTKViewer.load_from_json`` used to treat every top-level key of a
+positions file as a part name, so a chain export, which nests its parts
+under ``"parts"`` with a ``world_transform`` each, positioned nothing. It
+now recognises that format and places each part by its world transform,
+and the viewer's flat ``transform_matrix`` format works as before.
+``load_from_json`` takes a new ``stl_files`` mapping (part name to STL) and
+an ``stl_dir`` override, because chain parts usually record no STL; a
+part's ``stl_path`` and ``color`` are used when set. A chain exported
+without world transforms raises ``ValueError`` instead of loading nothing.
+The parsing lives in the new ``yapcad.viewer.positions`` module, which
+needs no VTK. Workflow step 8 of the assembly guide now shows the direct
+hand-off (issue #147).
+
 Version 1.2.0 (2026-12-16)
 ==========================
 
