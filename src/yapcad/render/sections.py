@@ -23,9 +23,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from yapcad.sdf.evaluate import evaluate
+from yapcad.sdf.evaluate import WGPU_BACKEND, evaluate, resolve_backend
+from yapcad.sdf.tape import TapeUnsupported
 
-from yapcad.render.trace import DEFAULT_BACKEND
+from yapcad.render.trace import DEFAULT_BACKEND, gpu_fallback
 from yapcad.render.palette import get_theme
 from yapcad.render.raster import round_number, to_image
 
@@ -130,7 +131,15 @@ def section(node, axis="z", where=None, bounds=None, pixels=(640, 480),
     points[:, u_axis] = grid_u.ravel()
     points[:, v_axis] = grid_v.ravel()
 
-    values = evaluate(node, points, backend=backend)
+    try:
+        values = evaluate(node, points, backend=backend)
+    except TapeUnsupported as exc:
+        if resolve_backend(node, backend) != WGPU_BACKEND:
+            raise
+        # A section is one evaluation of one field, so the whole plane
+        # falls back together.
+        values = evaluate(node, points,
+                          backend=gpu_fallback(node, exc, "the section"))
     return Section(distance=np.asarray(values).reshape(height, width),
                    axis=axis, where=where, mm_per_px=mm_per_px,
                    span=((centre_u - half_u, centre_v - half_v),

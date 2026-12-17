@@ -2585,7 +2585,8 @@ class BuiltinRegistry:
                 up_direction: (x, y, z) tuple - "up" direction on surface (text baseline to top)
                 max_width: Maximum text width in mm
                 depth: How far text protrudes from surface in mm
-                margin: Optional margin from surface (default 0.0)
+                margin: Optional gap between the back of the text and the
+                    surface (default 0.0: the back face lies on the surface)
                 font: Optional font specification (path or name)
 
             Returns:
@@ -3275,6 +3276,45 @@ class BuiltinRegistry:
                 return str(value)
             return string_val("".join(text(a.data) for a in args))
 
+        def _scalar(name: str, value: Value):
+            """The Python value of a scalar argument to a conversion."""
+            if value.type not in (INT, FLOAT, BOOL, STRING):
+                raise RuntimeError(
+                    f"{name}() expects an int, float, bool or string, "
+                    f"got '{value.type}'"
+                )
+            return value.data
+
+        def _to_float(value: Value) -> Value:
+            """``float(x)``: a number, a bool (0.0/1.0) or numeric text."""
+            data = _scalar("float", value)
+            try:
+                return float_val(float(data))
+            except ValueError:
+                raise RuntimeError(f"float() cannot convert {data!r}")
+
+        def _to_int(value: Value) -> Value:
+            """``int(x)``: truncates a float toward zero; parses text."""
+            data = _scalar("int", value)
+            try:
+                if isinstance(data, float):
+                    if not math.isfinite(data):
+                        raise ValueError
+                    return int_val(math.trunc(data))
+                return int_val(int(data))
+            except ValueError:
+                raise RuntimeError(f"int() cannot convert {data!r}")
+
+        def _to_bool(value: Value) -> Value:
+            """``bool(x)``: a number is true when non-zero; text must be
+            ``"true"`` or ``"false"``."""
+            data = _scalar("bool", value)
+            if value.type == STRING:
+                if data in ("true", "false"):
+                    return bool_val(data == "true")
+                raise RuntimeError(f"bool() cannot convert {data!r}")
+            return bool_val(data != 0)
+
         def _concat(list1: Value, list2: Value) -> Value:
             """Concatenate two lists."""
             combined = list1.data + list2.data
@@ -3362,6 +3402,15 @@ class BuiltinRegistry:
             "str",
             _make_sig("str", [STRING], STRING, is_variadic=True),
             _str_val,
+        ))
+        self.register(BuiltinFunction(
+            "float", _make_sig("float", [UNKNOWN], FLOAT), _to_float,
+        ))
+        self.register(BuiltinFunction(
+            "int", _make_sig("int", [UNKNOWN], INT), _to_int,
+        ))
+        self.register(BuiltinFunction(
+            "bool", _make_sig("bool", [UNKNOWN], BOOL), _to_bool,
         ))
 
         # Phase 3: Numeric and boolean aggregation functions
