@@ -25,7 +25,7 @@ from yapcad.sdf.tape import TapeUnsupported
 # The package re-exports functions named like these modules, so reach the
 # modules themselves.
 trace = importlib.import_module("yapcad.render.trace")
-section_module = importlib.import_module("yapcad.render.section")
+section_module = importlib.import_module("yapcad.render.sections")
 
 GEAR = sdf.spur_gear(20, 1.5, 8.0)
 BLOCK = sdf.subtract(sdf.box([30, 30, 10]), sdf.cylinder(4, 20))

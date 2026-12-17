@@ -13,7 +13,9 @@ import pytest
 
 from yapcad import sdf
 from yapcad.render import palette
-from yapcad.render.section import PLANES, section, section_colours, section_image
+from yapcad.render.sections import (
+    PLANES, section, section_colours, section_image,
+)
 
 BALL = sdf.sphere(20.0)
 BLOCK = sdf.box((40.0, 30.0, 20.0))

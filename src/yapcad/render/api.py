@@ -22,11 +22,11 @@ from yapcad.render.raster import (
     to_image,
     write_png,
 )
-from yapcad.render.shade import legend_entries, shade
+from yapcad.render.shading import legend_entries, shade
 from yapcad.render.sheet import PAD, annotate as draw_furniture, grid
 from yapcad.render.buffers import composite
 from yapcad.render.camera import ORTHOGRAPHIC, PERSPECTIVE, VIEWS, Camera
-from yapcad.render.section import section, section_colours
+from yapcad.render.sections import section, section_colours
 from yapcad.render.trace import DEFAULT_BACKEND, render_part
 
 #: Depth quantisation for the nearest-wins test, in pixels.  See

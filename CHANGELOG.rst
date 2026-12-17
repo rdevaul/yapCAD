@@ -84,6 +84,23 @@ without world transforms raises ``ValueError`` instead of loading nothing.
 The parsing lives in the new ``yapcad.viewer.positions`` module, which
 needs no VTK. Workflow step 8 of the assembly guide now shows the direct
 hand-off (issue #147).
+Fixed
+-----
+
+The ``yapcad.render`` package imported its ``shade`` and ``section``
+functions from submodules of the same names, so the package attributes
+``render.shade`` and ``render.section`` named the functions while
+``yapcad.render.shade`` and ``yapcad.render.section`` also named modules.
+Attribute access such as ``render.shade.edges`` failed, ``mock.patch`` on
+those dotted paths behaved surprisingly, and the documentation build warned
+about duplicate object descriptions for both names. The submodules are now
+``yapcad.render.shading`` and ``yapcad.render.sections``. The public API is
+unchanged: ``render.shade``, ``render.section``, ``render.section_image``,
+``render.Section`` and every other name in ``render.__all__`` are the same
+objects as before. Code that imported from the old module paths, as in
+``from yapcad.render.shade import edges``, must import from
+``yapcad.render.shading`` or ``yapcad.render.sections`` instead, or from
+``yapcad.render`` itself. The documentation now builds without warnings.
 
 Version 1.2.0 (2026-12-16)
 ==========================

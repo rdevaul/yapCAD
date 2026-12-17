@@ -61,8 +61,8 @@ from yapcad.render.camera import (
 )
 from yapcad.render.raster import new_image, to_image, write_png
 from yapcad.render.palette import DARK, LIGHT, Theme, get_theme
-from yapcad.render.section import Section, section, section_image
-from yapcad.render.shade import edges, legend_entries, shade
+from yapcad.render.sections import Section, section, section_image
+from yapcad.render.shading import edges, legend_entries, shade
 from yapcad.render.sheet import annotate, grid
 from yapcad.render.trace import march, render_part
 
