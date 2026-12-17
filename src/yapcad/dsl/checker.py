@@ -72,6 +72,9 @@ class TypeChecker:
     - Python block flagging
     """
 
+    # Built-ins that convert one scalar to another.
+    _CONVERSIONS = frozenset({"float", "int", "bool"})
+
     def __init__(self, max_errors: int = 20):
         self.symbols = SymbolTable()
         self.diagnostics = DiagnosticCollector()
@@ -819,16 +822,6 @@ class TypeChecker:
         if builtin is not None:
             return self._check_builtin_call(builtin, expr)
 
-        # Check for type constructor
-        type_val = resolve_type_name(callee_name)
-        if type_val is not None:
-            # Type constructor - check argument count loosely
-            for arg in expr.arguments:
-                self._check_expression(arg)
-            for arg in expr.named_arguments.values():
-                self._check_expression(arg)
-            return type_val
-
         # Check for user-defined command or native function
         symbol = self.symbols.lookup(callee_name)
         if symbol is not None and symbol.kind in (SymbolKind.COMMAND, SymbolKind.FUNCTION):
@@ -854,6 +847,22 @@ class TypeChecker:
                                 )
                 return func_type.return_type
             return UNKNOWN
+
+        # A type name with no built-in of the same name (solid, string, ...)
+        # is not callable: the runtime has nothing to run for it.
+        if resolve_type_name(callee_name) is not None:
+            for arg in expr.arguments:
+                self._check_expression(arg)
+            for arg in expr.named_arguments.values():
+                self._check_expression(arg)
+            hint = ("use str(...) to make a string" if callee_name == "string"
+                    else "it has no constructor")
+            self._error(
+                f"'{callee_name}' is a type, not a function; {hint}",
+                expr.callee.span,
+                "E270"
+            )
+            return ERROR
 
         ambiguous = (
             self._imports.conflict_message(callee_name)
@@ -958,6 +967,18 @@ class TypeChecker:
                     f"Function '{sig.name}' is missing required argument '{param_name}'",
                     expr.span,
                     "E271",
+                )
+
+        # The scalar conversions take any one scalar, which the signature
+        # (one parameter of unknown type) cannot say on its own.
+        if sig.name in self._CONVERSIONS and arg_types:
+            arg_type = arg_types[0]
+            if arg_type not in (INT, FLOAT, BOOL, STRING, UNKNOWN, ERROR):
+                self._error(
+                    f"Argument 'value' to '{sig.name}' must be an int, "
+                    f"float, bool or string, got '{arg_type}'",
+                    expr.arguments[0].span,
+                    "E272",
                 )
 
         # Infer return type for list functions based on argument types

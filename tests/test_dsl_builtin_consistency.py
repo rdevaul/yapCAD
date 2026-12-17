@@ -206,6 +206,7 @@ def test_text_on_surface_takes_margin_and_font():
     "cylindrical_surface(a, 1.0, 2.0)",
     "loft_surface([a])",
     "planet_gear_with_hub(20, 1.0, 5.0, 0.0, 3.0)",
+    "shell(a)",
 ])
 def test_builtins_with_no_implementation_are_unknown(call):
     result = check_source(f"""
@@ -216,9 +217,121 @@ def test_builtins_with_no_implementation_are_unknown(call):
     assert "E270" in [d.code for d in errors(result)]
 
 
-# ``shell(...)`` is not in the list above: ``shell`` is also a type name, and
-# the checker accepts a call to any type name as a loosely checked
-# constructor.  That is a separate gap and is not covered here.
+# ------------------------------------------------- type-name calls (#156)
+#
+# The checker used to accept a call to any type name as a loosely checked
+# constructor, so ``float(2)`` passed check and the runtime then had no
+# such built-in.  A type name is now callable only when it is also a
+# built-in in both tables.
+
+def test_every_callable_type_name_is_a_builtin_in_both_tables():
+    from yapcad.dsl.types import BUILTIN_TYPES
+
+    checker = set(SymbolTable().get_all_builtins())
+    runtime = set(get_builtin_registry()._functions)
+    for name in BUILTIN_TYPES:
+        result = check_source(f"""
+            command C(a: float) -> float:
+                let x = {name}(a)
+                emit 1.0
+        """)
+        callable_ = "E270" not in [d.code for d in errors(result)]
+        assert callable_ == (name in checker), name
+        if callable_:
+            assert name in runtime, f"{name}() passes check but cannot run"
+
+
+@pytest.mark.parametrize("name", ["string", "solid", "shell", "dict",
+                                  "region2d", "transform"])
+def test_a_type_name_without_a_builtin_is_not_callable(name):
+    result = check_source(f"""
+        command C(a: float) -> solid:
+            let x = {name}(a)
+            emit box(1.0, 1.0, 1.0)
+    """)
+    found = errors(result)
+    assert [d.code for d in found] == ["E270"]
+    assert "is a type, not a function" in found[0].message
+    if name == "string":
+        assert "str(" in found[0].message
+
+
+@pytest.mark.parametrize("ret, expr, expected", [
+    ("float", "float(2)", 2.0),
+    ("float", "float(2.5)", 2.5),
+    ("float", "float(true)", 1.0),
+    ("float", 'float("1.25")', 1.25),
+    ("int", "int(2.9)", 2),
+    ("int", "int(-2.9)", -2),
+    ("int", "int(7)", 7),
+    ("int", "int(false)", 0),
+    ("int", 'int("42")', 42),
+    ("bool", "bool(0)", False),
+    ("bool", "bool(0.5)", True),
+    ("bool", "bool(true)", True),
+    ("bool", 'bool("false")', False),
+    ("bool", 'bool("true")', True),
+])
+def test_scalar_conversions_check_and_run(ret, expr, expected):
+    source = f"""
+        command C() -> {ret}:
+            let x: {ret} = {expr}
+            emit x
+    """
+    assert errors(check_source(source)) == []
+    result = compile_and_run(textwrap.dedent(source), "C", {})
+    assert result.success, result.error_message
+    assert result.geometry == expected
+    assert type(result.geometry) is type(expected)
+
+
+def test_issue_156_program_runs():
+    source = """
+        module audit
+
+        command MAIN() -> float:
+            let x: float = float(2)
+            emit x
+    """
+    result = compile_and_run(textwrap.dedent(source), "MAIN", {})
+    assert result.success, result.error_message
+    assert result.geometry == 2.0
+
+
+def test_conversion_result_types_are_checked():
+    result = check_source("""
+        command C() -> solid:
+            let n: solid = int(2.5)
+            emit box(1.0, 1.0, 1.0)
+    """)
+    assert "E210" in [d.code for d in errors(result)]
+
+
+@pytest.mark.parametrize("name", ["float", "int", "bool"])
+def test_a_conversion_of_a_non_scalar_is_a_type_error(name):
+    result = check_source(f"""
+        command C() -> solid:
+            let s: solid = box(1.0, 1.0, 1.0)
+            let x = {name}(s)
+            emit s
+    """)
+    assert [d.code for d in errors(result)] == ["E272"]
+
+
+@pytest.mark.parametrize("ret, expr", [
+    ("float", 'float("abc")'),
+    ("int", 'int("2.5")'),
+    ("bool", 'bool("yes")'),
+])
+def test_a_conversion_of_bad_text_fails_at_run_time(ret, expr):
+    source = f"""
+        command C() -> {ret}:
+            emit {expr}
+    """
+    assert errors(check_source(source)) == []
+    result = compile_and_run(textwrap.dedent(source), "C", {})
+    assert not result.success
+    assert "cannot convert" in result.error_message
 
 
 def test_shell_is_still_a_type():

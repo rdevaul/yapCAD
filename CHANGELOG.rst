@@ -2,6 +2,19 @@
 Changelog
 =========
 
+Unreleased
+==========
+
+- **The DSL has ``float``, ``int`` and ``bool`` conversions.** The checker
+  accepted a call to any type name as a constructor and gave it that type,
+  but the runtime had no such built-ins, so ``float(2)`` passed ``dsl check``
+  and then failed with "Unknown built-in function: float". The three
+  conversions are now built-ins in both the checker and the runtime: each
+  takes one int, float, bool or string, ``int`` truncates toward zero, and
+  text must spell a number (or ``"true"``/``"false"`` for ``bool``). A call to
+  any other type name, such as ``string(3)`` or ``solid(x)``, is now checker
+  error ``E270`` instead of failing when the program runs. (#156)
+
 Version 1.2.0 (2026-12-16)
 ==========================
 
