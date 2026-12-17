@@ -593,13 +593,21 @@ class TypeChecker:
             self.symbols.pop_scope()
 
     def _check_return_statement(self, stmt: ReturnStatement) -> None:
-        """Check a return statement (for Python blocks)."""
-        value_type = self._check_expression(stmt.value)
-        declared_type = self._resolve_type_node(stmt.return_type)
+        """Reject a ``return`` statement in DSL code.
 
-        # The declared type is the bridge type - we trust the user's annotation
-        # but flag it as requiring review
-        self._has_python_blocks = True
+        A DSL command returns its value with ``emit``. A ``return`` inside a
+        ``python { ... }`` block is part of that block's raw source and never
+        reaches the checker as a statement, so any ``ReturnStatement`` seen
+        here is outside a Python block.
+        """
+        if stmt.value is not None:
+            self._check_expression(stmt.value)
+        self._error(
+            "'return' is not a DSL statement; use 'emit' to return a "
+            "value from a command",
+            stmt.span,
+            "E231"
+        )
 
     def _check_python_block(self, stmt: PythonBlock) -> None:
         """Check a Python block (just flag it for review)."""

@@ -5,6 +5,25 @@ Changelog
 Unreleased
 ==========
 
+- A union whose face lies exactly on a cavity face of the other operand
+  meshes closed again (#128).  Where a lattice plane carried the shared
+  face and the other part's edge crossed it, two vertices landed on one
+  point with two zero-area triangles between them, and a third vertex
+  joined to both; that fails the link condition the weld collapses
+  under, so the pair was nudged apart and the triangles folded back over
+  the seam, leaving it open: a disc unioned onto the closed end of a box
+  tube failed to mesh at 0.5 mm with 8 boundary edges, where it had
+  meshed before 1.2.0's vertex weld.  The weld now merges such a pair
+  and drops the triangles between them -- they have no area, so the
+  surface does not move -- when every edge at the merged vertex is then
+  used once in each direction.
+- **A ``return`` statement no longer crashes ``dsl check``.** The checker read
+  an attribute that ``ReturnStatement`` does not have, so any program
+  containing ``return`` failed with an internal ``AttributeError`` instead of
+  a diagnostic. ``return`` outside a ``python { ... }`` block is now error
+  ``E231``, which says to use ``emit``, the way a DSL command returns its
+  value. A ``return`` inside a Python block is part of that block's source and
+  is not affected. (#157)
 - **The DSL has ``float``, ``int`` and ``bool`` conversions.** The checker
   accepted a call to any type name as a constructor and gave it that type,
   but the runtime had no such built-ins, so ``float(2)`` passed ``dsl check``
