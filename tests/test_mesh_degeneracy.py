@@ -450,3 +450,37 @@ def test_parts_sharing_a_face_mesh_without_an_internal_wall():
     from yapcad.geom3d import volumeof
     assert volumeof(solid_) == pytest.approx(2000.0, rel=1e-9)
     assert _stl_defects(translatesolid(solid_, [5000.0, 0.0, 0.0])) == (0, 0)
+
+
+def _flanged_tube():
+    # #128, reduced from a printed robot-arm forearm: a disc unioned onto
+    # the closed end of a box tube, its front face exactly on the cavity
+    # floor at x = 482.5.  At a 0.5 mm cell a lattice plane lands on that
+    # face, and where the disc's rim crosses the cavity's edge two vertices
+    # met at one point with two zero-area triangles between them.
+    shell = sdf.rounded_box([126.0, 66.0, 54.0], 4.0)
+    cavity = sdf.box([127.5, 58.0, 46.0])
+    tube = sdf.subtract(sdf.translate(shell, [543.0, -1.0, 250.0]),
+                        sdf.translate(cavity, [546.25, -1.0, 250.0]))
+    disc = sdf.translate(
+        sdf.rotate(sdf.translate(sdf.cylinder(25.0, 8.0), [0, 0, 4.0]),
+                   [0, 1, 0], 90.0),
+        [474.5, 0.0, 250.0])
+    return sdf.union(disc, tube)
+
+
+@pytest.mark.parametrize("adaptive", [False, True])
+def test_a_face_on_a_cavity_floor_meshes_closed(adaptive):
+    part = _flanged_tube()
+    mesh = sdf.dual_contour(part, cell_mm=0.5, adaptive=adaptive)
+    assert not any(sdf.manifold_defects(mesh).values())
+    assert _surfaces(mesh) == 1
+    # The same part a hair finer, where no lattice plane holds the face.
+    near = sdf.dual_contour(part, cell_mm=0.49, adaptive=adaptive)
+
+    def volume(m):
+        V, F = np.asarray(m.vertices), np.asarray(m.triangles)
+        a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
+        return np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6.0
+
+    assert volume(mesh) == pytest.approx(volume(near), rel=1e-3)

@@ -1468,7 +1468,10 @@ def text_on_surface(
         up_direction: (ux, uy, uz) "up" direction on the surface (text baseline to top)
         max_width: Maximum text width in mm (text will be auto-scaled to fit)
         depth: How far text protrudes from surface in mm (default 1.5)
-        margin: Gap between text back and surface (default 0 = touching)
+        margin: Gap between the back of the text and the surface, along
+            the normal (default 0: the back face lies on the surface).  A
+            negative margin sinks the text into the surface; pass
+            ``-depth / 2`` to centre it on the surface.
         font: Font specification (same as text_solid)
 
     Returns:
@@ -1477,8 +1480,8 @@ def text_on_surface(
     The text will:
     - Face outward along surface_normal
     - Have its "up" direction aligned with up_direction
-    - Be centered at surface_center
-    - Protrude outward by depth
+    - Be centered on surface_center across the face
+    - Have its back face margin above the surface and protrude depth beyond it
     - Fit within max_width
 
     Example for front face of battery cage (+Y face):
@@ -1590,11 +1593,15 @@ def text_on_surface(
     from yapcad.geom3d import transformsolid
     text_rotated = transformsolid(text_centered, R)
 
-    # Translate to surface center, with margin offset along normal
+    # The text is centred on the origin in depth too, so its back face is
+    # half its thickness behind it.  Move it out by that half plus
+    # ``margin``, so the back face sits ``margin`` above the surface and
+    # the text stands the full ``depth`` proud of it.
+    lift = margin + (bbox[1][2] - bbox[0][2]) / 2.0
     offset = point(
-        surface_center[0] + n[0] * margin,
-        surface_center[1] + n[1] * margin,
-        surface_center[2] + n[2] * margin
+        surface_center[0] + n[0] * lift,
+        surface_center[1] + n[1] * lift,
+        surface_center[2] + n[2] * lift
     )
     result = translatesolid(text_rotated, offset)
 

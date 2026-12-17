@@ -218,3 +218,72 @@ class TestUnknownCharacter:
         polys = text_to_polygons('A@B', height=5.0)
         # Should have polygons for all three characters
         assert len(polys) > 0
+
+
+def _extent_along(sld, origin, direction):
+    """Smallest and largest offset of ``sld``'s vertices from ``origin``
+    along the unit vector ``direction``."""
+    offsets = [sum((v[k] - origin[k]) * direction[k] for k in range(3))
+               for surf in sld[1] for v in surf[1]]
+    return min(offsets), max(offsets)
+
+
+class TestTextOnSurface:
+    """``text_on_surface`` stands on the face: its back is ``margin`` above
+    the surface and it protrudes ``depth`` beyond that (#154)."""
+
+    def test_back_face_on_the_surface_by_default(self):
+        from yapcad.text3d import text_on_surface
+        s = text_on_surface('I', point(0, 0, 0), point(0, 0, 1),
+                            point(0, 1, 0), max_width=10, depth=2.0,
+                            font='block')
+        box = solidbbox(s)
+        assert box[0][2] == pytest.approx(0.0, abs=1e-9)
+        assert box[1][2] == pytest.approx(2.0, abs=1e-9)
+
+    @pytest.mark.parametrize('margin', [0.0, 0.5, -1.0])
+    def test_axis_aligned_normal(self, margin):
+        from yapcad.text3d import text_on_surface
+        # The -Y face of a part, text upright.
+        s = text_on_surface('FRONT', (0, -10, 5), (0, -1, 0), (0, 0, 1),
+                            max_width=30, depth=1.5, margin=margin,
+                            font='block')
+        box = solidbbox(s)
+        # Outward is -Y: the back face is nearest the surface at y = -10.
+        assert box[1][1] == pytest.approx(-10 - margin, abs=1e-9)
+        assert box[0][1] == pytest.approx(-10 - margin - 1.5, abs=1e-9)
+
+    @pytest.mark.parametrize('margin', [0.0, 0.25])
+    def test_tilted_normal(self, margin):
+        import math
+        from yapcad.text3d import text_on_surface
+        center = (3.0, -2.0, 7.0)
+        raw = (1.0, 2.0, 2.0)
+        mag = math.sqrt(sum(c * c for c in raw))
+        n = [c / mag for c in raw]
+        s = text_on_surface('AB', center, raw, (0, 0, 1), max_width=20,
+                            depth=1.2, margin=margin, font='block')
+        lo, hi = _extent_along(s, center, n)
+        assert lo == pytest.approx(margin, abs=1e-9)
+        assert hi == pytest.approx(margin + 1.2, abs=1e-9)
+
+    def test_negative_half_depth_margin_restores_centring(self):
+        from yapcad.text3d import text_on_surface
+        s = text_on_surface('I', point(0, 0, 0), point(0, 0, 1),
+                            point(0, 1, 0), max_width=10, depth=2.0,
+                            margin=-1.0, font='block')
+        box = solidbbox(s)
+        assert box[0][2] == pytest.approx(-1.0, abs=1e-9)
+        assert box[1][2] == pytest.approx(1.0, abs=1e-9)
+
+    def test_dsl_builtin_matches_python(self):
+        from yapcad.dsl import compile_and_run
+        source = ('module t\ncommand C() -> solid:\n'
+                  '    emit text_on_surface("I", point(0.0, 0.0, 0.0), '
+                  'point(0.0, 0.0, 1.0), point(0.0, 1.0, 0.0), 10.0, 2.0, '
+                  '0.5, "block")\n')
+        result = compile_and_run(source, "C", {})
+        assert result.success, result.error_message
+        box = solidbbox(result.geometry)
+        assert box[0][2] == pytest.approx(0.5, abs=1e-9)
+        assert box[1][2] == pytest.approx(2.5, abs=1e-9)

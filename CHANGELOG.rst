@@ -5,6 +5,53 @@ Changelog
 Unreleased
 ==========
 
+- A union whose face lies exactly on a cavity face of the other operand
+  meshes closed again (#128).  Where a lattice plane carried the shared
+  face and the other part's edge crossed it, two vertices landed on one
+  point with two zero-area triangles between them, and a third vertex
+  joined to both; that fails the link condition the weld collapses
+  under, so the pair was nudged apart and the triangles folded back over
+  the seam, leaving it open: a disc unioned onto the closed end of a box
+  tube failed to mesh at 0.5 mm with 8 boundary edges, where it had
+  meshed before 1.2.0's vertex weld.  The weld now merges such a pair
+  and drops the triangles between them -- they have no area, so the
+  surface does not move -- when every edge at the merged vertex is then
+  used once in each direction.
+- **A ``return`` statement no longer crashes ``dsl check``.** The checker read
+  an attribute that ``ReturnStatement`` does not have, so any program
+  containing ``return`` failed with an internal ``AttributeError`` instead of
+  a diagnostic. ``return`` outside a ``python { ... }`` block is now error
+  ``E231``, which says to use ``emit``, the way a DSL command returns its
+  value. A ``return`` inside a Python block is part of that block's source and
+  is not affected. (#157)
+- **The DSL has ``float``, ``int`` and ``bool`` conversions.** The checker
+  accepted a call to any type name as a constructor and gave it that type,
+  but the runtime had no such built-ins, so ``float(2)`` passed ``dsl check``
+  and then failed with "Unknown built-in function: float". The three
+  conversions are now built-ins in both the checker and the runtime: each
+  takes one int, float, bool or string, ``int`` truncates toward zero, and
+  text must spell a number (or ``"true"``/``"false"`` for ``bool``). A call to
+  any other type name, such as ``string(3)`` or ``solid(x)``, is now checker
+  error ``E270`` instead of failing when the program runs. (#156)
+Upgrading
+---------
+
+1. **``text_on_surface`` changes geometry for every caller: the text now
+   stands on the face instead of being centred on it.** Pass
+   ``margin=-depth / 2`` to get the old geometry back. Code that used the
+   documented workaround, ``margin=depth / 2``, should drop it, or its text
+   now floats half the depth above the face.
+
+Fixes
+-----
+
+- ``text_on_surface`` places the back of the text ``margin`` from the
+  surface, as documented (#154). It used to centre the text on the surface
+  in depth, so with the default ``margin=0`` half the depth was below the
+  face and raised text unioned onto a part stood only half as proud as
+  asked: ``depth=2`` on a face at ``z = 0`` gave text from ``z = -1`` to
+  ``1``. It now runs from ``0`` to ``2``. The DSL's ``text_on_surface``
+  calls the same function and changes with it.
 - Unified thread classes 1A and 1B now work. ``unified_hex_bolt`` and
   ``unified_hex_nut`` documented them, but the catalog had no data for
   them and asking for either raised ``KeyError``. They are now computed for
