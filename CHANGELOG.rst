@@ -17,6 +17,13 @@ Unreleased
   and drops the triangles between them -- they have no area, so the
   surface does not move -- when every edge at the merged vertex is then
   used once in each direction.
+- **A ``return`` statement no longer crashes ``dsl check``.** The checker read
+  an attribute that ``ReturnStatement`` does not have, so any program
+  containing ``return`` failed with an internal ``AttributeError`` instead of
+  a diagnostic. ``return`` outside a ``python { ... }`` block is now error
+  ``E231``, which says to use ``emit``, the way a DSL command returns its
+  value. A ``return`` inside a Python block is part of that block's source and
+  is not affected. (#157)
 
 Version 1.2.0 (2026-12-16)
 ==========================
