@@ -24,6 +24,15 @@ Unreleased
   ``E231``, which says to use ``emit``, the way a DSL command returns its
   value. A ``return`` inside a Python block is part of that block's source and
   is not affected. (#157)
+- **The DSL has ``float``, ``int`` and ``bool`` conversions.** The checker
+  accepted a call to any type name as a constructor and gave it that type,
+  but the runtime had no such built-ins, so ``float(2)`` passed ``dsl check``
+  and then failed with "Unknown built-in function: float". The three
+  conversions are now built-ins in both the checker and the runtime: each
+  takes one int, float, bool or string, ``int`` truncates toward zero, and
+  text must spell a number (or ``"true"``/``"false"`` for ``bool``). A call to
+  any other type name, such as ``string(3)`` or ``solid(x)``, is now checker
+  error ``E270`` instead of failing when the program runs. (#156)
 
 Version 1.2.0 (2026-12-16)
 ==========================
