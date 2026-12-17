@@ -792,7 +792,8 @@ The positions file maps each part name to its STL (relative to
    }
 
 A part with no ``stl_file`` is looked up as ``<NAME>.stl`` or
-``<name>.stl`` in ``stl_dir``.
+``<name>.stl`` in ``stl_dir``. The viewer also reads the file written by
+``KinematicChain.export_json`` directly; see step 8 of the workflow below.
 
 Programmatic Control
 ~~~~~~~~~~~~~~~~~~~~
@@ -1022,25 +1023,15 @@ Typical Assembly Workflow
 
 8. **Visualize**
 
-   .. warning::
-
-      ``KinematicChain.export_json`` does not yet write a file the viewer
-      can read. Its output nests the parts under ``"parts"`` and records
-      joint data rather than a ``transform_matrix`` per part, so
-      ``VTKViewer.load_from_json`` on it positions no parts. Until that is
-      fixed, write the viewer's positions file yourself from the world
-      transforms:
+   Export the chain and load the file straight into the viewer.
+   ``VTKViewer.load_from_json`` recognises the chain format and places
+   each part by the ``world_transform`` that ``export_json`` records for
+   it (the default, ``include_world_transforms=True``; a chain file
+   written without them raises ``ValueError``).
 
    .. code-block:: python
 
-      import json
-
-      positions = {
-          name: {"transform_matrix": chain.get_world_transform(name).matrix.tolist()}
-          for name in ("BRACKET", "SERVO")
-      }
-      with open("output/positions.json", "w") as f:
-          json.dump(positions, f)
+      chain.export_json("output/positions.json")
 
       config = ViewerConfig(
           stl_dir="output/assembly",           # BRACKET.stl, SERVO.stl
@@ -1049,6 +1040,25 @@ Typical Assembly Workflow
       viewer = VTKViewer(config)
       viewer.load_from_json()
       viewer.start()
+
+   Each part's STL is found in this order: an entry in the ``stl_files``
+   argument, the part's ``stl_path`` if it set one, then ``<PART>.stl``
+   or ``<part>.stl`` in the STL directory. Relative paths resolve against
+   the STL directory, which ``stl_dir=`` overrides for one load. Parts
+   with no STL found are skipped. A part's ``color`` is used too.
+
+   .. code-block:: python
+
+      viewer.load_from_json(
+          "output/positions.json",
+          stl_files={"BRACKET": "brackets/l_bracket.stl",
+                     "SERVO": "/cots/xh540_servo.stl"},
+      )
+
+   The parsing needs no VTK: ``yapcad.viewer.positions.load_positions``
+   returns the per-part ``transform_matrix`` dictionaries from either
+   format, which is useful for checking an export or feeding another
+   renderer.
 
 Best Practices
 --------------
@@ -1138,7 +1148,6 @@ The assembly system is actively developed and welcomes contributions. Areas for 
 
 * Solver support for mate types beyond ``RIGID`` and ``REVOLUTE`` (the
   others, including ``CAM`` and ``SLOT``, can be declared but not solved)
-* A viewer-readable ``KinematicChain.export_json``
 * Motion simulation and dynamics
 * URDF/SDF export for robotics simulators (``Assembly.export_to_urdf`` is
   a stub that raises ``NotImplementedError``)
