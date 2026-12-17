@@ -1009,13 +1009,20 @@ def _weld_coincident(vertices, triangles, cell_lo, centre, spacing):
         return True
 
     def zip_weld(u, v):
-        """Merge ``v`` into ``u`` when they share no triangle -- two open
-        boundaries at the same place -- if every edge at ``u`` afterwards is
-        used once in each direction."""
-        if incident[u] & incident[v]:
-            return False
+        """Merge ``v`` into ``u`` -- two open boundaries at the same place --
+        if no edge at ``u`` afterwards is used twice in one direction.
+
+        Triangles that hold both have no area, since ``u`` and ``v`` share a
+        position, and are dropped.  Where a face lies on a lattice plane
+        and meets another part's edge there (#128), the pair can share two
+        such slivers and also a third neighbour, which fails the link
+        condition :func:`collapse` holds to; the slivers then fold back over
+        the seam and leave it open however the pair is nudged, while
+        merging the pair and dropping them closes it."""
+        shared = incident[u] & incident[v]
+        rest = (incident[u] | incident[v]) - shared
         directed = collections.Counter()
-        for t in incident[u] | incident[v]:
+        for t in rest:
             tri = [u if int(x) == v else int(x) for x in tris[t]]
             for k in range(3):
                 a, b = tri[k], tri[(k + 1) % 3]
@@ -1023,13 +1030,21 @@ def _weld_coincident(vertices, triangles, cell_lo, centre, spacing):
                     directed[(a, b)] += 1
         if any(c > 1 for c in directed.values()):
             return False
+        if shared and any((b, a) not in directed for a, b in directed):
+            # Dropping triangles is only allowed when it seals the seam.
+            return False
         faces = [frozenset(u if int(x) == v else int(x) for x in tris[t])
-                 for t in incident[u] | incident[v]]
+                 for t in rest]
         if len(set(faces)) != len(faces):
             return False
-        for t in incident[v]:
+        for t in shared:
+            alive[t] = False
+            for w in tris[t]:
+                if is_colliding[w] and int(w) not in (u, v):
+                    incident[int(w)].discard(t)
+        for t in incident[v] - shared:
             tris[t][tris[t] == v] = u
-        incident[u] |= incident[v]
+        incident[u] = rest
         incident[v] = set()
         return True
 
