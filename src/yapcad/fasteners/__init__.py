@@ -264,7 +264,8 @@ def unified_hex_bolt(
         size: Thread size designation (e.g., "1/4-20", "#10-24", "1/2-13")
         length: Total shank length in inches (will be converted to mm internally)
         tolerance_class: Thread class (default "2A")
-            Classes: "1A" (loose), "2A" (general), "3A" (close)
+            Classes: "1A" (loose), "2A" (general), "3A" (close),
+            all to ASME B1.1
         thread_length: Override automatic thread length in inches
         starts: Number of thread starts (default 1)
         thread_arc_samples: Angular resolution for thread generation
@@ -338,7 +339,8 @@ def unified_hex_nut(
     Args:
         size: Thread size designation (e.g., "1/4-20", "#10-24", "1/2-13")
         tolerance_class: Thread class (default "2B" for internal)
-            Classes: "1B" (loose), "2B" (general), "3B" (close)
+            Classes: "1B" (loose), "2B" (general), "3B" (close),
+            all to ASME B1.1
         handedness: "right" or "left" hand thread
         starts: Number of thread starts (default 1)
         thread_arc_samples: Angular resolution for thread generation

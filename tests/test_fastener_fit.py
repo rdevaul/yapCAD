@@ -22,6 +22,7 @@ from yapcad.fasteners import (
     metric_hex_bolt,
     metric_hex_nut,
     thread_limits,
+    unified_hex_bolt,
     unified_hex_nut,
 )
 from yapcad.fasteners.builders import _make_profile_from_catalog
@@ -193,6 +194,68 @@ def test_a_unified_bolt_never_interferes_with_its_nut(size):
     assert nut["pitch"] > bolt["pitch"]
     assert nut["major"] > bolt["major"]
     assert nut["minor"] > bolt["minor"]
+
+
+# Published ASME B1.1 class 1A and 1B UNC limits of size, in inches, laid
+# out as ASME_B1_1 above.  The minor diameter of 1B is the 2B one.
+ASME_B1_1_CLASS_1 = {
+ "1/4-20": {"1A":(0.2489,0.2367,0.2164,0.2108),"1B":(0.1960,0.2070,0.2175,0.2248)},
+ "3/8-16": {"1A":(0.3737,0.3595,0.3331,0.3266),"1B":(0.3070,0.3210,0.3344,0.3429)},
+ "1/2-13": {"1A":(0.4985,0.4822,0.4485,0.4411),"1B":(0.4170,0.4340,0.4500,0.4597)},
+}
+
+
+def _limits(size, cls):
+    internal = cls.endswith("B")
+    data = (get_nut_data if internal else get_bolt_data)(
+        "unified_coarse", size, cls)["thread"]
+    return (thread_limits(data, internal, 0.0, 0.0),
+            thread_limits(data, internal, 1.0, 0.0))
+
+
+@pytest.mark.parametrize("size", sorted(ASME_B1_1_CLASS_1))
+@pytest.mark.parametrize("cls", ["1A", "1B"])
+def test_unified_class_1_reproduces_the_published_limits(size, cls):
+    first, last = _limits(size, cls)
+    crest = "minor" if cls == "1B" else "major"
+    published = [25.4 * value for value in ASME_B1_1_CLASS_1[size][cls]]
+    modelled = [first[crest], last[crest], first["pitch"], last["pitch"]]
+    assert modelled == pytest.approx(published, abs=3.5e-3)
+
+
+@pytest.mark.parametrize("size", sorted(ASME_B1_1))
+def test_unified_class_1_is_class_2_loosened_by_half(size):
+    # ASME B1.1: 1A has the 2A allowance and 1.5 times its pitch and major
+    # diameter tolerances; 1B has no allowance, 1.5 times the 2B pitch
+    # diameter tolerance and the 2B minor diameter.  Each catalog value is
+    # rounded to 0.001 mm from limits rounded to 0.0001", hence the slack.
+    one_a, two_a = _limits(size, "1A"), _limits(size, "2A")
+    assert one_a[0]["major"] == pytest.approx(two_a[0]["major"], abs=1e-9)
+    assert one_a[0]["pitch"] == pytest.approx(two_a[0]["pitch"], abs=1e-9)
+    for d in ("major", "pitch"):
+        assert one_a[0][d] - one_a[1][d] == pytest.approx(
+            1.5 * (two_a[0][d] - two_a[1][d]), abs=8e-3)
+    one_b, two_b = _limits(size, "1B"), _limits(size, "2B")
+    assert one_b[0]["pitch"] == pytest.approx(two_b[0]["pitch"], abs=1e-9)
+    assert one_b[1]["pitch"] - one_b[0]["pitch"] == pytest.approx(
+        1.5 * (two_b[1]["pitch"] - two_b[0]["pitch"]), abs=8e-3)
+    for end in (0, 1):
+        assert one_b[end]["minor"] == pytest.approx(two_b[end]["minor"],
+                                                    abs=1e-9)
+    # The loose classes still never interfere.
+    assert one_b[0]["pitch"] > one_a[0]["pitch"]
+
+
+def test_the_unified_builders_take_class_1():
+    from yapcad.metadata import get_solid_metadata
+    bolt = unified_hex_bolt("1/4-20", 0.5, tolerance_class="1A",
+                            thread_arc_samples=24, thread_samples_per_pitch=2)
+    nut = unified_hex_nut("1/4-20", tolerance_class="1B",
+                          thread_arc_samples=24, thread_samples_per_pitch=2)
+    for solid, key, cls in ((bolt, "hex_cap_screw", "1A"),
+                            (nut, "hex_nut", "1B")):
+        assert get_solid_metadata(solid)[key]["thread_fit"][
+            "tolerance_class"] == cls
 
 
 # -- the clearance ------------------------------------------------------------

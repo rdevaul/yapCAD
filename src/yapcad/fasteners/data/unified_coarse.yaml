@@ -13,7 +13,15 @@ description: "Unified National Coarse (UNC) thread series with hex bolt and nut 
 # ASME B1.1 limits of size, converted to millimeters (allowance = nominal -
 # major max, Td = major max - min, Td2 and TD2 = pitch max - min, TD1 =
 # minor max - min).  The 3B entry for #12-24 was not found published and is
-# computed from the ASME B1.1 formulas.  Classes 1A and 1B are not modeled.
+# computed from the ASME B1.1 formulas.
+#
+# The 1A and 1B entries are computed from the ASME B1.1 formulas, with the
+# limits rounded to 0.0001" as the standard's tables are and then converted
+# the same way.  Class 1A has the 2A allowance and 1.5 times the 2A pitch
+# diameter tolerance; its major diameter tolerance is 0.090 * P**(2/3), 1.5
+# times the 2A one.  Class 1B has zero allowance and 1.5 times the 2B pitch
+# diameter tolerance; its minor diameter limits are the 2B ones, which
+# ASME B1.1 gives for both classes.
 # EI1 is the lower deviation of the internal minor diameter from
 # basic_minor_diameter: ASME B1.1 rounds that limit to 0.001", so it is not
 # exactly the basic value.
@@ -24,15 +32,16 @@ description: "Unified National Coarse (UNC) thread series with hex bolt and nut 
 # Basic minor diameter d1 = d - 1.0825*P
 
 tolerance_classes:
-  # Class 1A/1B: Loose fit - easy assembly even with dirt/damage
+  # Class 1A/1B: Loose fit - easy assembly even with dirt/damage.
+  # Internal threads (1B, 2B, 3B) have no allowance in ASME B1.1.
   1A:
-    description: "Class 1A external - loose fit"
+    description: "Class 1A external - loose fit, same allowance as 2A"
     type: "external"
-    allowance: "large"
+    allowance: "standard"
   1B:
     description: "Class 1B internal - loose fit"
     type: "internal"
-    allowance: "large"
+    allowance: "zero"
 
   # Class 2A/2B: General purpose - most common
   2A:
@@ -42,7 +51,7 @@ tolerance_classes:
   2B:
     description: "Class 2B internal - general purpose (most common)"
     type: "internal"
-    allowance: "standard"
+    allowance: "zero"
 
   # Class 3A/3B: Close tolerance - no allowance
   3A:
@@ -63,6 +72,10 @@ sizes:
     basic_pitch_diameter: 2.433
     basic_minor_diameter: 2.157
     tolerances:
+      1A:
+        allowance: 0.020
+        Td2: 0.097
+        Td: 0.196
       2A:
         allowance: 0.020
         Td2: 0.064
@@ -71,6 +84,11 @@ sizes:
         allowance: 0.000
         Td2: 0.048
         Td: 0.130
+      1B:
+        EI: 0.000
+        EI1: -0.001
+        TD2: 0.124
+        TD1: 0.229
       2B:
         EI: 0.000
         EI1: -0.001
@@ -99,6 +117,10 @@ sizes:
     basic_pitch_diameter: 2.990
     basic_minor_diameter: 2.647
     tolerances:
+      1A:
+        allowance: 0.020
+        Td2: 0.107
+        Td: 0.226
       2A:
         allowance: 0.020
         Td2: 0.071
@@ -107,6 +129,11 @@ sizes:
         allowance: 0.000
         Td2: 0.053
         Td: 0.152
+      1B:
+        EI: 0.000
+        EI1: -0.005
+        TD2: 0.140
+        TD1: 0.254
       2B:
         EI: 0.000
         EI1: -0.005
@@ -135,6 +162,10 @@ sizes:
     basic_pitch_diameter: 3.650
     basic_minor_diameter: 3.307
     tolerances:
+      1A:
+        allowance: 0.023
+        Td2: 0.112
+        Td: 0.226
       2A:
         allowance: 0.023
         Td2: 0.074
@@ -143,6 +174,11 @@ sizes:
         allowance: 0.000
         Td2: 0.056
         Td: 0.152
+      1B:
+        EI: 0.000
+        EI1: -0.005
+        TD2: 0.145
+        TD1: 0.229
       2B:
         EI: 0.000
         EI1: -0.005
@@ -171,6 +207,10 @@ sizes:
     basic_pitch_diameter: 4.139
     basic_minor_diameter: 3.681
     tolerances:
+      1A:
+        allowance: 0.025
+        Td2: 0.124
+        Td: 0.274
       2A:
         allowance: 0.025
         Td2: 0.084
@@ -179,6 +219,11 @@ sizes:
         allowance: 0.000
         Td2: 0.064
         Td: 0.183
+      1B:
+        EI: 0.000
+        EI1: 0.002
+        TD2: 0.165
+        TD1: 0.279
       2B:
         EI: 0.000
         EI1: 0.002
@@ -207,6 +252,10 @@ sizes:
     basic_pitch_diameter: 4.800
     basic_minor_diameter: 4.341
     tolerances:
+      1A:
+        allowance: 0.025
+        Td2: 0.130
+        Td: 0.274
       2A:
         allowance: 0.025
         Td2: 0.086
@@ -215,6 +264,11 @@ sizes:
         allowance: 0.000
         Td2: 0.066
         Td: 0.183
+      1B:
+        EI: 0.000
+        EI1: 0.002
+        TD2: 0.170
+        TD1: 0.254
       2B:
         EI: 0.000
         EI1: 0.002
@@ -244,6 +298,10 @@ sizes:
     basic_pitch_diameter: 5.525
     basic_minor_diameter: 4.976
     tolerances:
+      1A:
+        allowance: 0.028
+        Td2: 0.142
+        Td: 0.310
       2A:
         allowance: 0.028
         Td2: 0.094
@@ -252,6 +310,11 @@ sizes:
         allowance: 0.000
         Td2: 0.071
         Td: 0.206
+      1B:
+        EI: 0.000
+        EI1: 0.002
+        TD2: 0.185
+        TD1: 0.279
       2B:
         EI: 0.000
         EI1: 0.002
@@ -280,6 +343,10 @@ sizes:
     basic_pitch_diameter: 7.021
     basic_minor_diameter: 6.410
     tolerances:
+      1A:
+        allowance: 0.030
+        Td2: 0.152
+        Td: 0.333
       2A:
         allowance: 0.030
         Td2: 0.102
@@ -288,6 +355,11 @@ sizes:
         allowance: 0.000
         Td2: 0.076
         Td: 0.221
+      1B:
+        EI: 0.000
+        EI1: -0.009
+        TD2: 0.201
+        TD1: 0.330
       2B:
         EI: 0.000
         EI1: -0.009
@@ -316,6 +388,10 @@ sizes:
     basic_pitch_diameter: 8.493
     basic_minor_diameter: 7.805
     tolerances:
+      1A:
+        allowance: 0.033
+        Td2: 0.165
+        Td: 0.361
       2A:
         allowance: 0.033
         Td2: 0.112
@@ -324,6 +400,11 @@ sizes:
         allowance: 0.000
         Td2: 0.084
         Td: 0.239
+      1B:
+        EI: 0.000
+        EI1: -0.007
+        TD2: 0.216
+        TD1: 0.356
       2B:
         EI: 0.000
         EI1: -0.007
@@ -352,6 +433,10 @@ sizes:
     basic_pitch_diameter: 9.933
     basic_minor_diameter: 9.149
     tolerances:
+      1A:
+        allowance: 0.036
+        Td2: 0.180
+        Td: 0.394
       2A:
         allowance: 0.036
         Td2: 0.119
@@ -360,6 +445,11 @@ sizes:
         allowance: 0.000
         Td2: 0.089
         Td: 0.262
+      1B:
+        EI: 0.000
+        EI1: -0.005
+        TD2: 0.234
+        TD1: 0.406
       2B:
         EI: 0.000
         EI1: -0.005
@@ -388,6 +478,10 @@ sizes:
     basic_pitch_diameter: 11.430
     basic_minor_diameter: 10.585
     tolerances:
+      1A:
+        allowance: 0.038
+        Td2: 0.188
+        Td: 0.414
       2A:
         allowance: 0.038
         Td2: 0.127
@@ -396,6 +490,11 @@ sizes:
         allowance: 0.000
         Td2: 0.094
         Td: 0.277
+      1B:
+        EI: 0.000
+        EI1: 0.007
+        TD2: 0.246
+        TD1: 0.432
       2B:
         EI: 0.000
         EI1: 0.007
@@ -424,6 +523,10 @@ sizes:
     basic_pitch_diameter: 12.912
     basic_minor_diameter: 11.997
     tolerances:
+      1A:
+        allowance: 0.041
+        Td2: 0.201
+        Td: 0.437
       2A:
         allowance: 0.041
         Td2: 0.132
@@ -432,6 +535,11 @@ sizes:
         allowance: 0.000
         Td2: 0.099
         Td: 0.290
+      1B:
+        EI: 0.000
+        EI1: -0.008
+        TD2: 0.259
+        TD1: 0.457
       2B:
         EI: 0.000
         EI1: -0.008
@@ -460,6 +568,10 @@ sizes:
     basic_pitch_diameter: 14.375
     basic_minor_diameter: 13.375
     tolerances:
+      1A:
+        allowance: 0.041
+        Td2: 0.211
+        Td: 0.462
       2A:
         allowance: 0.041
         Td2: 0.140
@@ -468,6 +580,11 @@ sizes:
         allowance: 0.000
         Td2: 0.104
         Td: 0.307
+      1B:
+        EI: 0.000
+        EI1: 0.011
+        TD2: 0.272
+        TD1: 0.483
       2B:
         EI: 0.000
         EI1: 0.011
@@ -496,6 +613,10 @@ sizes:
     basic_pitch_diameter: 17.399
     basic_minor_diameter: 16.299
     tolerances:
+      1A:
+        allowance: 0.046
+        Td2: 0.224
+        Td: 0.493
       2A:
         allowance: 0.046
         Td2: 0.150
@@ -504,6 +625,11 @@ sizes:
         allowance: 0.000
         Td2: 0.112
         Td: 0.328
+      1B:
+        EI: 0.000
+        EI1: 0.008
+        TD2: 0.292
+        TD1: 0.533
       2B:
         EI: 0.000
         EI1: 0.008
@@ -532,6 +658,10 @@ sizes:
     basic_pitch_diameter: 20.391
     basic_minor_diameter: 19.171
     tolerances:
+      1A:
+        allowance: 0.048
+        Td2: 0.239
+        Td: 0.528
       2A:
         allowance: 0.048
         Td2: 0.160
@@ -540,6 +670,11 @@ sizes:
         allowance: 0.000
         Td2: 0.119
         Td: 0.353
+      1B:
+        EI: 0.000
+        EI1: 0.006
+        TD2: 0.312
+        TD1: 0.584
       2B:
         EI: 0.000
         EI1: 0.006
@@ -568,6 +703,10 @@ sizes:
     basic_pitch_diameter: 23.337
     basic_minor_diameter: 21.963
     tolerances:
+      1A:
+        allowance: 0.051
+        Td2: 0.257
+        Td: 0.572
       2A:
         allowance: 0.051
         Td2: 0.173
@@ -576,6 +715,11 @@ sizes:
         allowance: 0.000
         Td2: 0.130
         Td: 0.381
+      1B:
+        EI: 0.000
+        EI1: 0.008
+        TD2: 0.335
+        TD1: 0.635
       2B:
         EI: 0.000
         EI1: 0.008
