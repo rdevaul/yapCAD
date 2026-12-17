@@ -1094,9 +1094,19 @@ print(value, ...) -> bool  # variadic, returns true
 # gives each part and mate it adds a name of its own.
 str(value, ...) -> string  # variadic
 
+# Convert one scalar (int, float, bool or string) to another scalar type.
+# int() truncates toward zero; a number is true when non-zero; text must
+# spell a number, or "true" / "false" for bool(). Bad text fails at run time.
+float(value) -> float      # float(2) == 2.0, float("1.5") == 1.5
+int(value) -> int          # int(2.9) == 2, int(-2.9) == -2, int("42") == 42
+bool(value) -> bool        # bool(0) == false, bool("true") == true
+
 # Empty solid, e.g. to seed a union accumulator
 empty_solid() -> solid
 ```
+
+Other type names (`solid`, `string`, `region2d`, ...) are not functions: a
+call such as `string(3)` is error `E270`. Use `str(...)` to make a string.
 
 ## No Method Syntax
 
@@ -1606,6 +1616,7 @@ Common error codes (from `yapcad/dsl/errors.py` and `checker.py`):
 | `E211` | Variable already defined in this scope |
 | `E220`, `E226`, `E227` | `require`, `if`, `elif` condition is not boolean |
 | `E230` | `emit` value does not match the command's return type |
+| `E231` | `return` used in a command; a command returns with `emit` |
 | `E240` | Undefined identifier |
 | `E250`–`E261` | Operator applied to operands of the wrong type |
 | `E270` | Unknown function |

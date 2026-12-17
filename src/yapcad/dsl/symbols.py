@@ -860,6 +860,11 @@ class SymbolTable:
         # str(...) joins the text of its arguments: the DSL has no string
         # operators, and a recursive command needs a name per instance.
         self._register_builtin("str", [("value", UNKNOWN, None)], STRING, is_variadic=True)
+        # Conversions between the scalar types.  The checker also requires
+        # the argument to be an int, float, bool or string (E272).
+        self._register_builtin("float", [("value", UNKNOWN, None)], FLOAT)
+        self._register_builtin("int", [("value", UNKNOWN, None)], INT)
+        self._register_builtin("bool", [("value", UNKNOWN, None)], BOOL)
 
         # Phase 3: Numeric aggregation functions
         self._register_builtin("sum", [
