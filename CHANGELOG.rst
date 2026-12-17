@@ -2,6 +2,29 @@
 Changelog
 =========
 
+Unreleased
+==========
+
+Upgrading
+---------
+
+1. **``text_on_surface`` changes geometry for every caller: the text now
+   stands on the face instead of being centred on it.** Pass
+   ``margin=-depth / 2`` to get the old geometry back. Code that used the
+   documented workaround, ``margin=depth / 2``, should drop it, or its text
+   now floats half the depth above the face.
+
+Fixes
+-----
+
+- ``text_on_surface`` places the back of the text ``margin`` from the
+  surface, as documented (#154). It used to centre the text on the surface
+  in depth, so with the default ``margin=0`` half the depth was below the
+  face and raised text unioned onto a part stood only half as proud as
+  asked: ``depth=2`` on a face at ``z = 0`` gave text from ``z = -1`` to
+  ``1``. It now runs from ``0`` to ``2``. The DSL's ``text_on_surface``
+  calls the same function and changes with it.
+
 Version 1.2.0 (2026-12-16)
 ==========================
 

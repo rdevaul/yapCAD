@@ -102,13 +102,14 @@ turns it to face ``surface_normal``, with its top toward ``up_direction``:
 
     # On the -Y face of a part, reading upright
     label = text_on_surface("FRONT", (0, -10, 5), (0, -1, 0), (0, 0, 1),
-                            max_width=30, depth=1.5, margin=0.75)
+                            max_width=30, depth=1.5)
 
-The text is centred on ``surface_center`` in all three directions,
-including depth. With the default ``margin=0``, half the depth is
-therefore below the face. Pass ``margin=depth / 2`` for text that stands
-on the face, as above. ``margin`` moves the text along the normal.
-``up_direction`` must not be parallel to the normal.
+The text is centred on ``surface_center`` across the face, and stands on
+it: its back face lies on the surface and it protrudes ``depth`` along
+the normal. ``margin`` is the gap between the back of the text and the
+surface; a negative margin sinks the text into the part, and
+``margin=-depth / 2`` centres it on the surface, as releases before 1.3
+did by default. ``up_direction`` must not be parallel to the normal.
 
 Engraving
 =========
