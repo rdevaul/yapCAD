@@ -474,6 +474,90 @@ class TestTypeCheckerErrors:
         assert any("integer" in d.message.lower() for d in result.diagnostics)
 
 
+class TestReturnStatement:
+    """``return`` is not a DSL statement; commands return with ``emit``.
+
+    Regression tests for issue #157, where any ``return`` crashed the
+    checker with an AttributeError.
+    """
+
+    def test_return_in_command_is_diagnostic(self):
+        result = check_source("""
+            module audit
+
+            command HELPER(a: float) -> float:
+                return a * 2.0
+
+            command MAIN() -> float:
+                let x: float = HELPER(1.0)
+                emit x
+        """)
+        errors = [d for d in result.diagnostics
+                  if d.severity == ErrorSeverity.ERROR]
+        assert [d.code for d in errors] == ["E231"]
+        assert "emit" in errors[0].message
+        assert errors[0].span.start.line == 5
+
+    def test_bare_return_is_diagnostic(self):
+        result = check_source("""
+            command MAIN() -> float:
+                if true:
+                    return
+                emit 1.0
+        """)
+        assert [d.code for d in result.diagnostics
+                if d.severity == ErrorSeverity.ERROR] == ["E231"]
+
+    def test_return_value_is_still_checked(self):
+        result = check_source("""
+            command MAIN() -> float:
+                return undefined_name
+        """)
+        codes = {d.code for d in result.diagnostics}
+        assert {"E231", "E240"} <= codes
+
+    def test_return_inside_python_block_does_not_crash(self):
+        result = check_source("""
+            command MAIN() -> solid {
+                python {
+                    def helper():
+                        return 42
+                    return helper()
+                }
+                emit box(1.0, 1.0, 1.0);
+            }
+        """)
+        assert result.has_python_blocks
+        assert "E231" not in {d.code for d in result.diagnostics}
+        assert not any(d.severity == ErrorSeverity.ERROR
+                       for d in result.diagnostics)
+
+    def test_cli_check_reports_return(self, tmp_path):
+        import os
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        src = tmp_path / "t.dsl"
+        src.write_text(textwrap.dedent("""\
+            module audit
+
+            command MAIN() -> float:
+                return 1.0
+        """))
+        repo_src = Path(__file__).resolve().parents[1] / "src"
+        done = subprocess.run(
+            [sys.executable, "-m", "yapcad.dsl", "check", str(src)],
+            capture_output=True, text=True,
+            env={**os.environ, "PYTHONPATH": str(repo_src)},
+        )
+        out = done.stdout + done.stderr
+        assert done.returncode != 0
+        assert "AttributeError" not in out
+        assert "return_type" not in out
+        assert "emit" in out
+
+
 # =============================================================================
 # Type Checker Tests - Warnings
 # =============================================================================

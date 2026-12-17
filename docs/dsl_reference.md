@@ -1606,6 +1606,7 @@ Common error codes (from `yapcad/dsl/errors.py` and `checker.py`):
 | `E211` | Variable already defined in this scope |
 | `E220`, `E226`, `E227` | `require`, `if`, `elif` condition is not boolean |
 | `E230` | `emit` value does not match the command's return type |
+| `E231` | `return` used in a command; a command returns with `emit` |
 | `E240` | Undefined identifier |
 | `E250`–`E261` | Operator applied to operands of the wrong type |
 | `E270` | Unknown function |
