@@ -92,10 +92,13 @@ Not every class has data for every size.
   ``6H``, ``5H`` and ``7H`` for nuts. Only **6g and 6H** are derived from
   the published ISO 965-2 limits of size. The catalog notes that the
   other classes have not been checked against the standard.
-* **Unified** (``unified_coarse``): ``2A`` and ``3A`` for bolts; ``2B`` and
-  ``3B`` for nuts, from published ASME B1.1 limits. ``1A`` and ``1B``
-  appear in the class list but are not modelled. Asking for one raises
-  ``KeyError`` naming the classes that are available.
+* **Unified** (``unified_coarse``): ``1A``, ``2A`` and ``3A`` for bolts;
+  ``1B``, ``2B`` and ``3B`` for nuts, for every size from #4-40 to 1-8.
+  2A, 3A, 2B and 3B are derived from published ASME B1.1 limits. 1A and 1B
+  are computed from the ASME B1.1 formulas: 1A has the 2A allowance and 1.5
+  times the 2A pitch and major diameter tolerances; 1B has no allowance,
+  1.5 times the 2B pitch diameter tolerance and the 2B minor diameter
+  limits.
 
 The flanks keep the basic 60 degree profile and are placed by the pitch
 diameter. The crest is cut back to the class's major diameter (bolt) or

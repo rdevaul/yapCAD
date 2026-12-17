@@ -52,6 +52,17 @@ Fixes
   asked: ``depth=2`` on a face at ``z = 0`` gave text from ``z = -1`` to
   ``1``. It now runs from ``0`` to ``2``. The DSL's ``text_on_surface``
   calls the same function and changes with it.
+- Unified thread classes 1A and 1B now work. ``unified_hex_bolt`` and
+  ``unified_hex_nut`` documented them, but the catalog had no data for
+  them and asking for either raised ``KeyError``. They are now computed for
+  every size from #4-40 to 1-8 from the ASME B1.1 formulas: 1A has the 2A
+  allowance and 1.5 times the 2A pitch and major diameter tolerances, and
+  1B has no allowance, 1.5 times the 2B pitch diameter tolerance and the 2B
+  minor diameter limits. Those formulas reproduce every published 2A, 2B,
+  3A and 3B limit in the catalog; the 1A and 1B values have not been checked
+  against a published table.
+  The catalog's 2B entry also no longer claims an allowance: internal
+  unified threads have none.
 
 Version 1.2.0 (2026-12-16)
 ==========================
