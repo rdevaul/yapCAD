@@ -11,7 +11,9 @@ Unreleased
   every size from #4-40 to 1-8 from the ASME B1.1 formulas: 1A has the 2A
   allowance and 1.5 times the 2A pitch and major diameter tolerances, and
   1B has no allowance, 1.5 times the 2B pitch diameter tolerance and the 2B
-  minor diameter limits. The results match the published limits of size.
+  minor diameter limits. Those formulas reproduce every published 2A, 2B,
+  3A and 3B limit in the catalog; the 1A and 1B values have not been checked
+  against a published table.
   The catalog's 2B entry also no longer claims an allowance: internal
   unified threads have none.
 

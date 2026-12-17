@@ -21,7 +21,9 @@ description: "Unified National Coarse (UNC) thread series with hex bolt and nut 
 # diameter tolerance; its major diameter tolerance is 0.090 * P**(2/3), 1.5
 # times the 2A one.  Class 1B has zero allowance and 1.5 times the 2B pitch
 # diameter tolerance; its minor diameter limits are the 2B ones, which
-# ASME B1.1 gives for both classes.
+# ASME B1.1 gives for both classes.  The formulas reproduce every published
+# 2A, 2B, 3A and 3B value here; the 1A and 1B values have not been checked
+# against a published table.
 # EI1 is the lower deviation of the internal minor diameter from
 # basic_minor_diameter: ASME B1.1 rounds that limit to 0.001", so it is not
 # exactly the basic value.

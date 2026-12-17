@@ -196,9 +196,12 @@ def test_a_unified_bolt_never_interferes_with_its_nut(size):
     assert nut["minor"] > bolt["minor"]
 
 
-# Published ASME B1.1 class 1A and 1B UNC limits of size, in inches, laid
-# out as ASME_B1_1 above.  The minor diameter of 1B is the 2B one.
-ASME_B1_1_CLASS_1 = {
+# Class 1A and 1B UNC limits of size, in inches, laid out as ASME_B1_1
+# above.  These are what the ASME B1.1 formulas give, rounded to 0.0001" as
+# the standard's tables are; they have not been checked against a published
+# table.  The same formulas reproduce every published 2A, 2B, 3A and 3B
+# value above.  The minor diameter of 1B is the 2B one.
+B1_1_FORMULA_CLASS_1 = {
  "1/4-20": {"1A":(0.2489,0.2367,0.2164,0.2108),"1B":(0.1960,0.2070,0.2175,0.2248)},
  "3/8-16": {"1A":(0.3737,0.3595,0.3331,0.3266),"1B":(0.3070,0.3210,0.3344,0.3429)},
  "1/2-13": {"1A":(0.4985,0.4822,0.4485,0.4411),"1B":(0.4170,0.4340,0.4500,0.4597)},
@@ -213,14 +216,14 @@ def _limits(size, cls):
             thread_limits(data, internal, 1.0, 0.0))
 
 
-@pytest.mark.parametrize("size", sorted(ASME_B1_1_CLASS_1))
+@pytest.mark.parametrize("size", sorted(B1_1_FORMULA_CLASS_1))
 @pytest.mark.parametrize("cls", ["1A", "1B"])
-def test_unified_class_1_reproduces_the_published_limits(size, cls):
+def test_unified_class_1_gives_the_b1_1_formula_limits(size, cls):
     first, last = _limits(size, cls)
     crest = "minor" if cls == "1B" else "major"
-    published = [25.4 * value for value in ASME_B1_1_CLASS_1[size][cls]]
+    expected = [25.4 * value for value in B1_1_FORMULA_CLASS_1[size][cls]]
     modelled = [first[crest], last[crest], first["pitch"], last["pitch"]]
-    assert modelled == pytest.approx(published, abs=3.5e-3)
+    assert modelled == pytest.approx(expected, abs=3.5e-3)
 
 
 @pytest.mark.parametrize("size", sorted(ASME_B1_1))
