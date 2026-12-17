@@ -15,7 +15,7 @@ from yapcad import sdf
 from yapcad.render import palette
 from yapcad.render.buffers import PartBuffer, composite
 from yapcad.render.camera import Camera
-from yapcad.render.shade import edges, legend_entries, base_colours, shade
+from yapcad.render.shading import edges, legend_entries, base_colours, shade
 from yapcad.render.trace import render_part
 
 BLOCK = sdf.box((20.0, 20.0, 20.0))
