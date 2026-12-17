@@ -2585,7 +2585,8 @@ class BuiltinRegistry:
                 up_direction: (x, y, z) tuple - "up" direction on surface (text baseline to top)
                 max_width: Maximum text width in mm
                 depth: How far text protrudes from surface in mm
-                margin: Optional margin from surface (default 0.0)
+                margin: Optional gap between the back of the text and the
+                    surface (default 0.0: the back face lies on the surface)
                 font: Optional font specification (path or name)
 
             Returns:
