@@ -2,6 +2,22 @@
 Changelog
 =========
 
+Unreleased
+==========
+
+- A union whose face lies exactly on a cavity face of the other operand
+  meshes closed again (#128).  Where a lattice plane carried the shared
+  face and the other part's edge crossed it, two vertices landed on one
+  point with two zero-area triangles between them, and a third vertex
+  joined to both; that fails the link condition the weld collapses
+  under, so the pair was nudged apart and the triangles folded back over
+  the seam, leaving it open: a disc unioned onto the closed end of a box
+  tube failed to mesh at 0.5 mm with 8 boundary edges, where it had
+  meshed before 1.2.0's vertex weld.  The weld now merges such a pair
+  and drops the triangles between them -- they have no area, so the
+  surface does not move -- when every edge at the merged vertex is then
+  used once in each direction.
+
 Version 1.2.0 (2026-12-16)
 ==========================
 
