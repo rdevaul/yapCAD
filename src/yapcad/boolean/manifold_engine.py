@@ -12,7 +12,8 @@ manifold3d without ``Mesh64`` is treated as unavailable rather than used at
 reduced precision.
 
 Manifold refuses inputs that are not closed 2-manifolds -- an STL with a
-hole, a self-touching edge.  :func:`solid_boolean` raises
+hole, a self-touching edge -- by an error status in manifold3d 3.x and by
+raising ``ManifoldError`` in 4.x.  :func:`solid_boolean` raises
 :class:`NotManifoldError` for those, naming the operand, instead of guessing.
 """
 
@@ -107,14 +108,23 @@ def _to_manifold(solid, role):
         vert_properties=np.ascontiguousarray(verts),
         tri_verts=np.ascontiguousarray(faces.astype(np.uint64)),
     )
-    result = _manifold.Manifold(mesh)
-    status = result.status()
+    # manifold3d 3.x returns an empty Manifold carrying an error status;
+    # 4.x raises ManifoldError (with the Error in ``code``) instead.
+    raised = getattr(_manifold, "ManifoldError", ())
+    cause = None
+    try:
+        result = _manifold.Manifold(mesh)
+        status = result.status()
+    except raised as exc:
+        result, cause = None, exc
+        status = getattr(exc, "code", None)
     if status != _manifold.Error.NoError:
+        reason = getattr(status, "name", None) or str(cause)
         raise NotManifoldError(
             f"the {role} operand is not a closed, consistently oriented "
-            f"mesh (manifold3d: {status.name}); repair it first, e.g. with "
+            f"mesh (manifold3d: {reason}); repair it first, e.g. with "
             "yapcad.io.stl's mesh checks or pymeshfix"
-        )
+        ) from cause
     return result
 
 

@@ -2581,12 +2581,22 @@ def extrude_region2d_mesh(profile, height, *, direction=None,
     "yapcad[manifold]"``).
     """
     try:
-        from manifold3d import CrossSection, FillRule, Manifold
+        import manifold3d
     except ImportError as exc:
         raise RuntimeError(
             "extruding a region needs pythonocc-core (BREP) or manifold3d "
             '(mesh); install one, e.g. pip install "yapcad[manifold]"'
         ) from exc
+    try:
+        CrossSection, Manifold = manifold3d.CrossSection, manifold3d.Manifold
+    except AttributeError as exc:
+        raise RuntimeError(
+            "the installed manifold3d lacks an API yapCAD's mesh extrusion "
+            f"needs ({exc}); yapCAD supports manifold3d 3.x and 4.x"
+        ) from exc
+    # manifold3d 4.0 removed FillRule: contours always fill by the Positive
+    # rule.  3.x keeps the even-odd rule it has always used here.
+    fill_rule = getattr(manifold3d, "FillRule", None)
     import numpy as np
     from yapcad.boolean.manifold_engine import _from_manifold
 
@@ -2596,15 +2606,25 @@ def extrude_region2d_mesh(profile, height, *, direction=None,
     contours = []
     for outer, holes in geomlist2poly_components(
             profile, minang=MESH_EXTRUDE_ARC_STEP_DEG, minlen=0.01):
-        for loop in [outer, *holes]:
+        for index, loop in enumerate([outer, *holes]):
             pts = np.array([[float(p[0]), float(p[1])] for p in loop])
             if len(pts) > 1 and np.allclose(pts[0], pts[-1]):
                 pts = pts[:-1]
-            if len(pts) >= 3:
-                contours.append(pts)
+            if len(pts) < 3:
+                continue
+            # Outer loops counter-clockwise, holes clockwise, so the region
+            # reads the same under the Positive fill rule as under even-odd.
+            x, y = pts[:, 0], pts[:, 1]
+            area2 = float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
+            if (area2 < 0) != (index > 0):
+                pts = pts[::-1]
+            contours.append(np.ascontiguousarray(pts))
     if not contours:
         raise ValueError("extrude: the region has no closed contour")
-    section = CrossSection(contours, FillRule.EvenOdd)
+    if fill_rule is not None:
+        section = CrossSection(contours, fill_rule.EvenOdd)
+    else:
+        section = CrossSection(contours)
     if section.is_empty():
         raise ValueError("extrude: the region encloses no area")
     twist = float(twist_angle_deg)
