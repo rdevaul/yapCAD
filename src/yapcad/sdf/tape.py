@@ -91,6 +91,10 @@ class TapeUnsupported(SdfError):
             f"{', '.join(self.kinds)}; evaluate this field with the numpy "
             "backend")
 
+    def __reduce__(self):
+        # The constructor expects node kinds, but args holds the message.
+        return type(self), (self.kinds,), self.__dict__
+
 
 class _Builder:
     """Collects instructions while the tree is walked."""
