@@ -7,6 +7,7 @@ backend has to do something sensible when it is not there.
 
 import math
 import multiprocessing
+import pickle
 
 import numpy as np
 import pytest
@@ -177,6 +178,17 @@ def test_unsupported_kinds_are_all_named():
         tape.flatten(UNSUPPORTED)
     assert caught.value.kinds == ("extrude", "polygon")
     assert "numpy" in str(caught.value)
+
+
+@pytest.mark.parametrize("kinds", [("polygon",), ("polygon", "extrude")])
+def test_tape_unsupported_survives_pickling(kinds):
+    error = tape.TapeUnsupported(kinds)
+    error.add_note("from a worker")
+    restored = pickle.loads(pickle.dumps(error))
+    assert isinstance(restored, tape.TapeUnsupported)
+    assert restored.kinds == error.kinds
+    assert str(restored) == str(error)
+    assert restored.__notes__ == error.__notes__
 
 
 def test_auto_falls_back_to_numpy_for_an_unsupported_tree():
