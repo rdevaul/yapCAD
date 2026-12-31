@@ -42,6 +42,30 @@ def test_twist_is_counter_clockwise_and_volume_preserving():
     assert (cx, cy) == pytest.approx((0.0, 6.0), abs=0.05)
 
 
+@pytest.mark.parametrize("flip_outer", [False, True])
+@pytest.mark.parametrize("flip_hole", [False, True])
+def test_hole_is_cut_whatever_the_winding(flip_outer, flip_hole):
+    # manifold3d 4.x has only the Positive fill rule, so the loops must be
+    # oriented for it; 3.x fills even-odd.  Both must cut the hole.
+    def loop(geometry, flip):
+        if not flip:
+            return geometry
+        return [line(seg[1], seg[0]) for seg in reversed(geometry)]
+
+    profile = (loop(square(0, 0, 10, 10), flip_outer)
+               + loop(square(0, 0, 4, 4), flip_hole))
+    solid = extrude_region2d_mesh(profile, 2.0)
+    assert volumeof(solid) == pytest.approx((100.0 - 16.0) * 2.0, rel=1e-6)
+
+
+def test_an_incompatible_manifold3d_is_not_reported_as_missing(monkeypatch):
+    import manifold3d
+
+    monkeypatch.delattr(manifold3d, "CrossSection")
+    with pytest.raises(RuntimeError, match="installed manifold3d lacks"):
+        extrude_region2d_mesh(square(0, 0, 4, 2), 3.0)
+
+
 def test_dsl_regions_with_holes_and_arcs():
     from yapcad.brep import occ_available
     from yapcad.dsl import compile_and_run
