@@ -8,6 +8,9 @@ native python {
     from yapcad.geom3d_util import extrude
 
     def gear_points(teeth, module_mm, pressure_angle_deg):
+        # Nested calls do not propagate DSL require failures.
+        if teeth < 6:
+            raise ValueError("teeth must be >= 6 for a usable spur gear")
         points, _ = make_gear_figure(
             m=module_mm, z=teeth, alpha_deg=pressure_angle_deg,
             bottom_type="line", involute_step=max(module_mm / 12, 0.05),
@@ -18,8 +21,10 @@ native python {
         return points[:-1]  # polygon closes the loop
 
     def extrude_gear(profile, face_width_mm):
-        # Use the same mesh extrusion as generate_involute_spur.
-        surface, _ = poly2surfaceXY([edge[0] for edge in profile])
+        # Close explicitly so poly2surfaceXY removes the duplicate, even
+        # when the last distinct vertex is within tolerance of the first.
+        outline = [edge[0] for edge in profile] + [profile[-1][1]]
+        surface, _ = poly2surfaceXY(outline)
         gear = extrude(surface, face_width_mm)
         gear[3] = []  # omit the embedded construction history
         return gear

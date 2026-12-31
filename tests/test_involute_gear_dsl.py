@@ -27,6 +27,8 @@ def test_gear_source_checks():
 @pytest.mark.parametrize("params,width", [
     ({"teeth": 18, "module_mm": 2.0}, 8.0),
     ({"teeth": 6, "module_mm": 0.2, "pressure_angle_deg": 14.5}, 1.0),
+    ({"teeth": 22, "module_mm": 0.2, "pressure_angle_deg": 27.57}, 1.0),
+    ({"teeth": 22, "module_mm": 0.2, "pressure_angle_deg": 27.58}, 1.0),
 ])
 def test_gear_source_matches_package(params, width):
     source = SOURCE.read_text()
@@ -55,3 +57,27 @@ def test_gear_source_rejects_invalid_profile(teeth, module_mm):
         result = compile_and_run(SOURCE.read_text(), command, params)
         assert not result.success
         assert result.require_failures
+
+
+@pytest.mark.parametrize("command", ["PROFILE", "GEAR"])
+def test_imported_gear_enforces_profile_constraints(tmp_path, command):
+    (tmp_path / SOURCE.name).write_text(SOURCE.read_text())
+    caller = """module caller
+use involute_gear
+
+command PROFILE(teeth: int, module_mm: float) -> region2d:
+    emit INVOLUTE_SPUR2D(teeth, module_mm)
+
+command GEAR(teeth: int, module_mm: float) -> solid:
+    emit INVOLUTE_SPUR(teeth, module_mm, 1.0)
+"""
+
+    def run(teeth, module_mm):
+        params = {"teeth": teeth, "module_mm": module_mm}
+        return compile_and_run(caller, command, params,
+                               source_path=str(tmp_path / "caller.dsl"))
+
+    valid = run(6, 0.2)
+    assert valid.success, valid.error_message
+    assert not run(5, 0.2).success
+    assert not run(6, 0.0).success
