@@ -254,6 +254,8 @@ class Interpreter:
                 emit_result=ctx.emit_result,
                 require_failures=ctx.require_failures,
                 provenance=provenance,
+                error_message="; ".join(
+                    str(failure) for failure in ctx.require_failures),
             )
 
         # Check for emit
@@ -455,7 +457,10 @@ class Interpreter:
         """Execute a require statement."""
         condition = self._evaluate(stmt.condition, ctx)
         if not condition.is_truthy():
-            message = stmt.message if stmt.message else "Constraint violated"
+            if stmt.message is not None:
+                message = str(self._evaluate(stmt.message, ctx).data)
+            else:
+                message = "Constraint violated"
             ctx.add_require_failure(message, self._source_text(stmt.condition))
 
     def _execute_emit(self, stmt: EmitStatement, ctx: ExecutionContext) -> None:

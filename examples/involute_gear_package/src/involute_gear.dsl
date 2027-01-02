@@ -8,7 +8,7 @@ native python {
     from yapcad.geom3d_util import extrude
 
     def gear_points(teeth, module_mm, pressure_angle_deg):
-        # Nested calls do not propagate DSL require failures.
+        # A failed require is recorded but does not stop the command.
         if teeth < 6:
             raise ValueError("teeth must be >= 6 for a usable spur gear")
         points, _ = make_gear_figure(

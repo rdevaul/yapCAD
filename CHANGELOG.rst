@@ -5,6 +5,21 @@ Changelog
 Unreleased
 ==========
 
+- **A command no longer succeeds when a command it calls fails a
+  ``require``.** A nested call ran the callee in its own context and never
+  copied its failures back, so the caller emitted geometry built from
+  arguments the callee had rejected. The callee's failures now count
+  against the caller. A ``require`` failure is also reported in words: the
+  ``dsl run`` command printed ``Error: None``, and a ``require`` with a
+  message recorded the parser's node in place of the text.
+- **Extruding a small or finely sampled polygon gives a closed solid.**
+  ``poly2surfaceXY`` dropped every triangle under an absolute area of
+  0.0001, whatever the size of the part, and kept boundary points that the
+  triangulator merges as duplicates, so the caps either had holes or did
+  not share edges with the side walls. A 40-tooth, module 0.1 involute
+  gear failed ``issolidclosed`` for the first reason; a 22-tooth, module
+  0.2 gear at a 27.58 degree pressure angle for the second. ``minarea``
+  now defaults to 0, and the boundary is merged the way the triangles are.
 - A union whose face lies exactly on a cavity face of the other operand
   meshes closed again (#128).  Where a lattice plane carried the shared
   face and the other part's edge crossed it, two vertices landed on one
