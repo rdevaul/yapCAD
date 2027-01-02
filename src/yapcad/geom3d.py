@@ -1872,7 +1872,7 @@ def poly2surface(ply,holepolys=[],minlen=0.5,minarea=0.0001,
 
     return surf,bnd2
 
-def poly2surfaceXY(ply,holepolys=[],minlen=0.5,minarea=0.0001,
+def poly2surfaceXY(ply,holepolys=[],minlen=0.5,minarea=0.0,
                    checkclosed=False,box=None):
     """Given ``ply``, return a triangulated XY surface (holes supported)."""
 
@@ -1888,9 +1888,18 @@ def poly2surfaceXY(ply,holepolys=[],minlen=0.5,minarea=0.0001,
         box = bbox(ply)
 
     def _normalize_loop(poly):
-        pts = [point(p) for p in poly]
-        if pts and dist(pts[0], pts[-1]) <= epsilon:
-            pts = pts[:-1]
+        # Drop consecutive near-duplicates exactly as the triangulator
+        # does, so the boundary and the triangles share one vertex set.
+        pts = []
+        for p in poly:
+            q = point(p)
+            if pts and abs(pts[-1][0] - q[0]) <= epsilon \
+                    and abs(pts[-1][1] - q[1]) <= epsilon:
+                continue
+            pts.append(q)
+        if len(pts) > 1 and abs(pts[0][0] - pts[-1][0]) <= epsilon \
+                and abs(pts[0][1] - pts[-1][1]) <= epsilon:
+            pts.pop()
         return pts
 
     outer_loop = _normalize_loop(ply)

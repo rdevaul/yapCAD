@@ -902,6 +902,9 @@ class Interpreter:
             # Execute the command body
             self._execute_command(command, cmd_ctx)
 
+            # A constraint the callee violated is the caller's failure too.
+            parent_ctx.require_failures.extend(cmd_ctx.require_failures)
+
             # Apply @meta(...) hint to the emitted solid before returning
             # so the value seen by the caller (e.g. add_part(...)) carries
             # the same metadata as a top-level command would.
